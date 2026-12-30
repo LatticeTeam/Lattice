@@ -28,6 +28,8 @@ From A, a cable follows the ground for 6 m, crosses a wall for 4 m, enters a duc
 
 Blocks provide a line template per compartment using the NeoForge capability in `LineBlocks`. The host requests installation on placement or first use. Loaded sections with matching specifications and aligned openings form one line. A straight run needs only the two endpoint samples. Simple trays can supply templates from block state.
 
+For tray changes, see [Tray Bends, Cable Exits and Slopes](../guides/line-trays.md).
+
 On physical removal or replacement, the host asks `LineBlocks` to release the affected interval. Occupants keep their existing geometry, length and connections. Chunk unload preserves installation records.
 
 `LinePull` finds a shortest available route from an entry to the receiver through lines with capacity, joined openings and taps. Crossings, common supports and proximity alone leave lines independent. The host can check material requirements after preview. Installation rechecks capacity and retains the actual intervals traversed.

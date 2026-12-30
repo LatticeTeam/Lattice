@@ -7,6 +7,7 @@ Java method signatures and member descriptions live in [Javadoc](https://lib.kyc
 | Page | Content |
 | --- | --- |
 | [Build and Verification Entries](verification.md) | Gradle tasks, standalone GL, client acceptance, and evidence boundaries |
+| [Tray Bends, Cable Exits and Slopes](line-trays.md) | Retaining an outlet at an elbow, shell openings and a 45° tray template |
 | [Real-Asset Wardrobe Swap and MC Equipment Example](wardrobe-example.md) | RibbonDress texture/model swap, MC held items, client screenshots, and performance comparison |
 | [Content Integration: Block and Item Model Resources](model-content.md) | blockstate variant rules, the placeholder model's role, the two item-model forms, three-step BEWLR setup, and the display transform table |
 | [Integrating Content With the Proxy Kernel](proxy-integration.md) | Define ports, assemble a composition, register a session, attach automatically, manage lifecycle, and troubleshoot |
