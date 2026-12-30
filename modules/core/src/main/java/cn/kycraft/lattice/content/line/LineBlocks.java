@@ -86,6 +86,25 @@ public final class LineBlocks {
         return line;
     }
 
+    /**
+     * Resolves a parallel strand in one straight compartment. The supplied world-space
+     * points must lie on the same translated segment within its outer radius. Slot
+     * occupancy is checked when the caller installs the line.
+     */
+    public static Section.Pass pass(LineNetwork net, BlockPos pos, ResourceLocation channel, int slot, Vec3 a, Vec3 b) {
+        var line = find(net, pos, channel).orElseThrow(() -> new IllegalStateException("Missing compartment"));
+        var path = net.path(line.id());
+        for (var edge : net.nearby(Vec3.atCenterOf(pos), .5)) {
+            if (!edge.id().equals(line.id()) || interior(edge, pos) == null) continue;
+            double start = edge.project(a), end = edge.project(b);
+            if (start == end) continue;
+            var offset = a.subtract(path.at(start));
+            if (offset.length() <= line.radius() && b.distanceToSqr(path.at(end).add(offset)) < 1e-16)
+                return new Section.Pass(line.id(), start, end, slot, offset);
+        }
+        throw new IllegalArgumentException("No parallel path through compartment");
+    }
+
     private static List<Vec3> samples(Line line, ResourceLocation channel) {
         if (!line.type().equals(channel) || line.slots() == 0 || line.route().size() != 1
                 || !(line.route().getFirst() instanceof Section.Run run))

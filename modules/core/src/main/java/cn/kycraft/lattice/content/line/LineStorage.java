@@ -31,7 +31,8 @@ final class LineStorage extends SavedData {
             UUIDUtil.CODEC.fieldOf("carrier").forGetter(Section.Pass::carrier),
             Codec.DOUBLE.fieldOf("from").forGetter(Section.Pass::from),
             Codec.DOUBLE.fieldOf("to").forGetter(Section.Pass::to),
-            Codec.INT.fieldOf("slot").forGetter(Section.Pass::slot)
+            Codec.INT.fieldOf("slot").forGetter(Section.Pass::slot),
+            Vec3.CODEC.optionalFieldOf("offset", Vec3.ZERO).forGetter(Section.Pass::offset)
     ).apply(i, Section.Pass::new));
     private static final Codec<List<Section>> ROUTE = Codec.either(RUN, PASS).<Section>xmap(
             entry -> entry.map(run -> run, pass -> pass),

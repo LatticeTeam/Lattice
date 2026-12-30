@@ -53,12 +53,26 @@ public sealed interface Section {
     /**
      * Reference to a shared route, measured in blocks from its start. A decreasing
      * interval traverses the carrier backwards. Each slot holds one line at a time
-     * over a positive length. Adjacent intervals can reuse the same slot.
+     * over a positive length. Adjacent intervals can reuse the same slot. A host may
+     * translate the entire interval by a fixed world-space offset in blocks to arrange
+     * parallel strands. This preserves every material distance, even in reverse.
      */
-    record Pass(UUID carrier, double from, double to, int slot) implements Section {
+    record Pass(UUID carrier, double from, double to, int slot, Vec3 offset) implements Section {
+        /** Uses the carrier centreline without a lateral offset. */
+        public Pass(UUID carrier, double from, double to, int slot) {
+            this(carrier, from, to, slot, Vec3.ZERO);
+        }
+
+        List<Vec3> samples(LinePath path, double start, double end) {
+            var result = path.slice(start, end);
+            if (offset.equals(Vec3.ZERO)) return result;
+            return result.stream().map(point -> point.add(offset)).toList();
+        }
+
         /** Range and capacity are checked against the owning network. */
         public Pass {
             Objects.requireNonNull(carrier);
+            Grid.checkPoint(offset);
             if (!Double.isFinite(from) || !Double.isFinite(to) || from < 0 || to < 0 || from == to || slot < 0)
                 throw new IllegalArgumentException("Invalid carrier interval");
         }

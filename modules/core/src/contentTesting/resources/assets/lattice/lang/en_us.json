@@ -4,8 +4,12 @@
   "block.lattice.test_fluid_block": "Test Fluid",
   "item.lattice.test_fluid_bucket": "Test Fluid Bucket",
   "fluid_type.lattice.test_fluid": "Test Fluid",
-
   "block.lattice.cola_fluid_block": "Cola",
   "item.lattice.cola_fluid_bucket": "Cola Bucket",
-  "fluid_type.lattice.cola_fluid": "Cola"
+  "fluid_type.lattice.cola_fluid": "Cola",
+  "item.lattice.test_ethernet": "Test Ethernet Reel",
+  "item.lattice.test_fibre": "Test Fibre Reel",
+  "item.lattice.test_cable_label": "Test Cable Label",
+  "block.lattice.test_patch_rack": "Test Patch Rack",
+  "block.lattice.test_tray_corner": "Test Tray Corner"
 }

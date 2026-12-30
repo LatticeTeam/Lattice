@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {"particle": "minecraft:block/gray_concrete", "case": "minecraft:block/gray_concrete", "silver": "minecraft:block/iron_block", "metal": "minecraft:block/polished_blackstone"},
+  "elements": [
+    {"from": [7, 12, 3], "to": [9, 13, 13], "faces": {"up": {"texture": "#metal"}, "down": {"texture": "#metal"}, "north": {"texture": "#metal"}, "south": {"texture": "#metal"}, "east": {"texture": "#metal"}, "west": {"texture": "#metal"}}},
+    {"from": [7, 13, 7], "to": [9, 16, 9], "faces": {"up": {"texture": "#case"}, "down": {"texture": "#case"}, "north": {"texture": "#case"}, "south": {"texture": "#case"}, "east": {"texture": "#case"}, "west": {"texture": "#case"}}},
+    {"from": [7.4, 12.2, 2.98], "to": [8.6, 12.8, 3], "faces": {"up": {"texture": "#silver"}, "down": {"texture": "#silver"}, "north": {"texture": "#silver"}, "south": {"texture": "#silver"}, "east": {"texture": "#silver"}, "west": {"texture": "#silver"}}}
+  ]
+}

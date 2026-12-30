@@ -36,6 +36,10 @@ final class Grid {
     // AABB.clip is for picking block faces and tolerates slightly out-of-face hits.
     // A wire lying on top of a step must be allowed to touch the expanded face.
     static boolean intersects(AABB box, Vec3 a, Vec3 b) {
+        return clip(box, a, b, null);
+    }
+
+    static boolean clip(AABB box, Vec3 a, Vec3 b, double[] interval) {
         double lo = 0, hi = 1;
         for (int axis = 0; axis < 3; axis++) {
             double min = axis == 0 ? box.minX : axis == 1 ? box.minY : box.minZ;
@@ -50,6 +54,10 @@ final class Grid {
                 hi = Math.min(hi, Math.max(t0, t1));
                 if (lo > hi) return false;
             }
+        }
+        if (interval != null) {
+            interval[0] = lo;
+            interval[1] = hi;
         }
         return true;
     }

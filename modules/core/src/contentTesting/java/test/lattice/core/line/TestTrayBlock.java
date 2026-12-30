@@ -15,7 +15,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
@@ -31,6 +33,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.Map;
 
+import static net.minecraft.world.level.block.state.properties.BlockStateProperties.HANGING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
 import static test.lattice.core.line.TraySample.WIRED;
 
@@ -40,17 +43,25 @@ final class TestTrayBlock extends Block {
 
     TestTrayBlock(Properties properties) {
         super(properties.noOcclusion().strength(.5f).sound(SoundType.METAL).pushReaction(PushReaction.BLOCK));
-        registerDefaultState(defaultBlockState().setValue(BEND, false).setValue(WIRED, false));
+        registerDefaultState(defaultBlockState().setValue(BEND, false).setValue(WIRED, false).setValue(HANGING, false));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(HORIZONTAL_FACING, BEND, WIRED);
+        builder.add(HORIZONTAL_FACING, BEND, WIRED, HANGING);
     }
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        return defaultBlockState().setValue(HORIZONTAL_FACING, context.getHorizontalDirection());
+        return defaultBlockState().setValue(HORIZONTAL_FACING, context.getHorizontalDirection())
+                .setValue(HANGING, context.getLevel().getBlockState(context.getClickedPos().above()).is(Blocks.CHAIN));
+    }
+
+    @Override
+    protected BlockState updateShape(BlockState state, Direction side, BlockState neighbour,
+                                     LevelAccessor level, BlockPos pos, BlockPos other) {
+        if (side == Direction.UP) return state.setValue(HANGING, neighbour.is(Blocks.CHAIN));
+        return super.updateShape(state, side, neighbour, level, pos, other);
     }
 
     static TrayPath path(BlockState state) {
@@ -112,6 +123,9 @@ final class TestTrayBlock extends Block {
         int end = bend ? 13 : 16;
         var base = Shapes.or(Shapes.create(boxAt(face, 0, 4, 3, end, 5, 13)),
                 Shapes.create(boxAt(face, 0, 5, 3, end, 12, 4)), Shapes.create(boxAt(face, 0, 5, 12, end, 12, 13)));
+        if (!bend && state.getValue(HANGING))
+            return Shapes.or(base, Shapes.create(boxAt(face, 7, 12, 3, 9, 13, 13)),
+                    Shapes.create(boxAt(face, 7, 13, 7, 9, 16, 9)));
         if (!bend) return base;
         var panel = Shapes.create(wall(face));
         if (state.getValue(WIRED))

@@ -34,6 +34,11 @@ public final class LineNetwork {
     private final LineIndex index = new LineIndex();
     private final List<Consumer<Change>> listeners = new ArrayList<>();
     private final Runnable dirty;
+    private long geometryVersion;
+
+    long geometryVersion() {
+        return geometryVersion;
+    }
 
     /** Creates a detached network for planning or testing. */
     public LineNetwork() {
@@ -133,7 +138,7 @@ public final class LineNetwork {
         var before = new ArrayList<>(List.of(old));
         var after = new ArrayList<Line>();
         rewriteMembers(id, before, after, (pass, route) -> route.add(new Section.Run(
-                LineRouting.type("released"), path(id).slice(pass.from(), pass.to()))));
+                LineRouting.type("released"), pass.samples(path(id), pass.from(), pass.to()))));
         replace(before, after);
     }
 
@@ -197,13 +202,13 @@ public final class LineNetwork {
             boolean reverse = pass.from() > pass.to();
             double lo = Math.min(pass.from(), pass.to()), hi = Math.max(pass.from(), pass.to());
             int slot = pass.slot();
-            if (reverse && hi > to) route.add(new Pass(right, hi - to, Math.max(to, lo) - to, slot));
-            if (!reverse && lo < from) route.add(new Pass(old.id(), lo, Math.min(hi, from), slot));
+            if (reverse && hi > to) route.add(new Pass(right, hi - to, Math.max(to, lo) - to, slot, pass.offset()));
+            if (!reverse && lo < from) route.add(new Pass(old.id(), lo, Math.min(hi, from), slot, pass.offset()));
             double start = Math.max(from, lo), end = Math.min(to, hi);
             if (start < end) route.add(new Section.Run(LineRouting.type("released"),
-                    reverse ? path.slice(end, start) : path.slice(start, end)));
-            if (reverse && lo < from) route.add(new Pass(old.id(), Math.min(hi, from), lo, slot));
-            if (!reverse && hi > to) route.add(new Pass(right, Math.max(to, lo) - to, hi - to, slot));
+                    pass.samples(path, reverse ? end : start, reverse ? start : end)));
+            if (reverse && lo < from) route.add(new Pass(old.id(), Math.min(hi, from), lo, slot, pass.offset()));
+            if (!reverse && hi > to) route.add(new Pass(right, Math.max(to, lo) - to, hi - to, slot, pass.offset()));
         });
         replace(before, after);
         return List.copyOf(pieces);
@@ -458,6 +463,7 @@ public final class LineNetwork {
     }
 
     private void publish(Change change) {
+        if (!change.before().isEmpty() || !change.after().isEmpty()) geometryVersion++;
         dirty.run();
         for (var listener : List.copyOf(listeners)) listener.accept(change);
     }

@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "lattice:block/test_tray_corner",
+      "y": 0
+    },
+    "facing=south": {
+      "model": "lattice:block/test_tray_corner",
+      "y": 90
+    },
+    "facing=west": {
+      "model": "lattice:block/test_tray_corner",
+      "y": 180
+    },
+    "facing=north": {
+      "model": "lattice:block/test_tray_corner",
+      "y": 270
+    }
+  }
+}

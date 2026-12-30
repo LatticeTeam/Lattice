@@ -8,8 +8,10 @@ import cn.kycraft.lattice.content.line.LineRouting;
 import cn.kycraft.lattice.content.line.Section;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
@@ -19,6 +21,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -242,6 +245,96 @@ public final class LineGameTest {
         helper.assertTrue(LineBlocks.find(net, pos, TestTrays.CHANNEL).orElseThrow().id().equals(bend.id()),
                 "Removing a wire replaced the tray");
         level.removeBlock(pos, false);
+        helper.succeed();
+    }
+
+    /** Each rack carries parallel patches in two distinct channels. Removing a module releases passing fibres. */
+    @GameTest(templateNamespace = "lattice", template = "room")
+    public static void machineRoom(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(0, 1, 0));
+        var room = new MachineRoom(level, base);
+        var net = LineNetwork.get(level);
+        helper.assertTrue(room.clear(), "Room volume obstructed");
+        helper.assertTrue(room.build() == 756, "Missing patch cables");
+        var middle = base.offset(9, 2, 3);
+        var optical = LineBlocks.find(net, middle, PatchRackBlock.RIGHT).orElseThrow();
+        var copper = LineBlocks.find(net, middle, PatchRackBlock.LEFT).orElseThrow();
+        var strands = net.members(optical.id());
+        helper.assertTrue(strands.size() == 24 && net.members(copper.id()).size() == 24, "Missing vertical bundles");
+        helper.assertTrue(strands.values().stream().flatMap(List::stream).map(Section.Pass::offset).distinct().count() == 24,
+                "Strands coincided");
+        var bottom = LineBlocks.find(net, middle.below(), PatchRackBlock.RIGHT).orElseThrow();
+        var id = net.members(bottom.id()).keySet().iterator().next();
+        var ports = new java.util.HashSet<Line.Port>();
+        var tray = LineBlocks.find(net, base.offset(3, 5, 3), TestTrays.CHANNEL).orElseThrow();
+        helper.assertTrue(net.members(tray.id()).size() == 72, "Missing cabinet-to-cabinet runs");
+        for (var cable : net.lines()) {
+            if (!(cable.type().equals(TestCables.COPPER) || cable.type().equals(TestCables.FIBRE))) continue;
+            var point = net.path(cable.id()).at(0).subtract(Vec3.atLowerCornerOf(base));
+            if (point.x < 0 || point.x >= 19 || point.z < 0 || point.z >= 17 || point.y < 0 || point.y >= 9) continue;
+            var a = net.mate(cable.a().port()).orElseThrow();
+            var b = net.mate(cable.b().port()).orElseThrow();
+            helper.assertTrue(!a.owner().equals(b.owner()) && ports.add(a) && ports.add(b), "Reused socket");
+            helper.assertTrue(cable.route().stream().anyMatch(section -> section instanceof Section.Pass pass
+                    && net.line(pass.carrier()).type().equals(TestTrays.CHANNEL)), "Cable skipped the overhead tray");
+        }
+        helper.assertTrue(ports.size() == 1512, "Missing rack terminations");
+        var path = net.path(id);
+        var line = net.line(id);
+        helper.assertTrue(line.type().equals(TestCables.FIBRE) && line.radius() == .0015, "Wrong rack channel");
+        var socket = net.mate(line.a().port()).orElseThrow();
+        level.removeBlock(middle, false);
+        helper.assertTrue(net.mate(line.a().port()).orElseThrow().equals(socket), "Removed unrelated connection");
+        helper.assertTrue(path.at(1).distanceTo(net.path(id).at(1)) < 1e-8
+                && Math.abs(path.length() - net.path(id).length()) < 1e-8, "Released fibre moved");
+        for (var wire : net.lines()) {
+            if (!(wire.type().equals(TestCables.COPPER) || wire.type().equals(TestCables.FIBRE))) continue;
+            var point = net.path(wire.id()).at(0).subtract(Vec3.atLowerCornerOf(base));
+            if (point.x >= 0 && point.x < 19 && point.z >= 0 && point.z < 17 && point.y >= 0 && point.y < 9)
+                net.remove(wire.id(), wire.revision());
+        }
+        helper.succeed();
+    }
+
+    /** A reel installs into the side channel and a renamed tag edits only the selected strand. */
+    @GameTest(templateNamespace = "lattice", template = "empty")
+    public static void reelAndTag(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var net = LineNetwork.get(level);
+        var low = helper.absolutePos(new BlockPos(1, 1, 0));
+        var player = helper.makeMockPlayer(GameType.CREATIVE);
+        var rack = TestCables.RACK.getEntry().defaultBlockState().setValue(
+                BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(TestCables.ETHERNET.getEntry()));
+        for (var pos : List.of(low, low.above())) {
+            level.setBlockAndUpdate(pos, rack);
+            var point = Vec3.atLowerCornerOf(pos).add(.215, .375, .625);
+            var hit = new BlockHitResult(point, Direction.SOUTH, pos, false);
+            helper.assertTrue(player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit))
+                    .consumesAction(), "Reel failed to accept a patch socket");
+        }
+        var carrier = LineBlocks.find(net, low, PatchRackBlock.LEFT).orElseThrow();
+        var id = net.members(carrier.id()).keySet().iterator().next();
+        var line = net.line(id);
+        helper.assertTrue(line.radius() == .0034 && net.mate(line.a().port()).isPresent()
+                && net.mate(line.b().port()).isPresent(), "Unplugged patch");
+        var target = net.path(id).at(net.path(id).length() * .5);
+        player.setPos(target.x, target.y - player.getEyeHeight(), target.z + .8);
+        player.setYRot(180);
+        player.setYHeadRot(180);
+        player.setOldPosAndRot();
+        player.setXRot(0);
+        var tag = new ItemStack(TestCables.LABEL.getEntry());
+        tag.set(DataComponents.CUSTOM_NAME, Component.literal("A-17"));
+        player.setItemInHand(InteractionHand.MAIN_HAND, tag);
+        tag.use(level, player, InteractionHand.MAIN_HAND);
+        var updated = net.line(id);
+        helper.assertTrue(updated.attachments().size() == 1 && updated.attachments().getFirst().label().text().equals("A-17"),
+                "Tag missed the chosen wire");
+        net.remove(id, updated.revision());
+        level.removeBlock(low, false);
+        level.removeBlock(low.above(), false);
         helper.succeed();
     }
 }

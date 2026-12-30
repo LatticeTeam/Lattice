@@ -5,11 +5,10 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 
 /** Continuous sphere against capsule. Split at the two changes in closest feature. */
 final class Contacts {
-    static List<LineNetwork.Contact> sweep(Set<LineNetwork.Segment> candidates, Vec3 start, Vec3 end, double radius) {
+    static List<LineNetwork.Contact> sweep(Iterable<LineNetwork.Segment> candidates, Vec3 start, Vec3 end, double radius) {
         var contacts = new ArrayList<LineNetwork.Contact>();
         Vec3 velocity = end.subtract(start);
         for (var segment : candidates) {

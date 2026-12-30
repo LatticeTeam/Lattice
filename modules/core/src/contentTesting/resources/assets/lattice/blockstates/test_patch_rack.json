@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=south": {
+      "model": "lattice:block/test_patch_rack",
+      "y": 0
+    },
+    "facing=west": {
+      "model": "lattice:block/test_patch_rack",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "lattice:block/test_patch_rack",
+      "y": 180
+    },
+    "facing=east": {
+      "model": "lattice:block/test_patch_rack",
+      "y": 270
+    }
+  }
+}

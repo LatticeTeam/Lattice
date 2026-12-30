@@ -22,7 +22,7 @@ public final class LinePath {
         for (int i = 0; i < route.size(); i++) {
             List<Vec3> part = switch (route.get(i)) {
                 case Section.Run run -> run.points();
-                case Section.Pass pass -> carriers.apply(pass.carrier()).slice(pass.from(), pass.to());
+                case Section.Pass pass -> pass.samples(carriers.apply(pass.carrier()), pass.from(), pass.to());
             };
             if (vertices.isEmpty()) vertices.add(part.getFirst());
             else if (vertices.getLast().distanceToSqr(part.getFirst()) > 1e-16)
@@ -91,7 +91,7 @@ public final class LinePath {
                 else if (section instanceof Section.Pass p) {
                     double sign = Math.signum(p.to() - p.from());
                     result.add(new Section.Pass(p.carrier(), lo == start ? p.from() : p.from() + sign * (lo - start),
-                            hi == end ? p.to() : p.from() + sign * (hi - start), p.slot()));
+                            hi == end ? p.to() : p.from() + sign * (hi - start), p.slot(), p.offset()));
                 } else {
                     Section.Run run = (Section.Run) section;
                     result.add(new Section.Run(run.shape(), slice(lo, hi),

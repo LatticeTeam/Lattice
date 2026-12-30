@@ -23,6 +23,8 @@ public class TestTrays {
     static final ResourceLocation CHANNEL = ResourceLocation.parse("lattice:test_tray");
     static final BlockReg<TestTrayBlock> FLAT = BlockReg.of("test_line_tray", TestTrayBlock::new)
             .withDefaultBlockItem("test_line_tray").setParent(CoreTestApplication.registry);
+    static final BlockReg<CornerTrayBlock> CORNER = BlockReg.of("test_tray_corner", CornerTrayBlock::new)
+            .withDefaultBlockItem("test_tray_corner").setParent(CoreTestApplication.registry);
     static final BlockReg<TestSlopeBlock> SLOPE = BlockReg.of("test_slope_tray", TestSlopeBlock::new)
             .withDefaultBlockItem("test_slope_tray").setParent(CoreTestApplication.registry);
 
@@ -32,6 +34,7 @@ public class TestTrays {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(FLAT.getEntry());
             event.accept(SLOPE.getEntry());
+            event.accept(CORNER.getEntry());
         }
     }
 
@@ -41,8 +44,9 @@ public class TestTrays {
         event.registerBlock(LineBlocks.CAPABILITY, (level, pos, state, entity, channel) -> {
             if (!CHANNEL.equals(channel)) return null;
             var path = state.is(FLAT.getEntry()) ? TestTrayBlock.path(state)
+                    : state.is(CORNER.getEntry()) ? CornerTrayBlock.path(state)
                     : TrayPath.slope(state.getValue(HORIZONTAL_FACING), state.getValue(DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER);
-            return path.template(pos, channel, 4, .2);
-        }, FLAT.getEntry(), SLOPE.getEntry());
+            return path.template(pos, channel, 96, .2);
+        }, FLAT.getEntry(), SLOPE.getEntry(), CORNER.getEntry());
     }
 }

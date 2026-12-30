@@ -39,3 +39,19 @@ On physical removal or replacement, the host asks `LineBlocks` to release the af
 The spatial index follows the chunks touched by a line. The centreline of a 10 km horizontal run from (0.5, 0.5) to (6000.5, 8000.5) crosses 876 chunks. Coverage also accounts for radius. Picking or cutting in the middle uses saved geometry. The host can subscribe to committed edits and query contact intervals for a moving collector.
 
 Development runs provide `/lattice_cable demo 18` for the 42 m cut and `/lattice_cable ground 12` to preview 12 blocks of ground routing ahead. Both commands create temporary previews.
+
+## Cabinet entries and cable management
+
+A block receives the cable type, approach face, local hit position and optional socket name through `LineEntry.CAPABILITY`. The cabinet returns a socket and local waypoints leading to it. Resolve the path in the direction of travel, install the line and connect the end to its socket. A host can designate one edge as a `LineEntry.Lane` to pass through a shared guide and slot.
+
+The test cabinet has one vertical `Line` with 36 slots on each side. Each module has two banks of six sockets per side. Three stacked modules share the guides. Each strand leaves the guide at its socket height. The optional world-space offset on `Section.Pass` translates the whole interval in blocks. The offset survives reverse pulls, cuts and guide removal.
+
+## Rendering lines and labels
+
+Opt public cable types into `LineViews.register` during common setup. During client setup, register the jacket and label renderers with `LineRenderers`. Extend `DefaultLineRenderer` for custom jackets, plugs and sleeves. Use `DefaultLabelRenderer` for crosshair selection. A nearby end or tag takes precedence over the cable name. The server shares local geometry and visible text while retaining custom fields and device socket identities.
+
+In the `contentTesting` client, open Functional Blocks in Creative mode to find racks, Ethernet reels, fibre reels and tags. The sample diameters are 6.8 mm for Ethernet and 3 mm for fibre at one metre per block.
+
+- Use the reel on each endpoint in sequence. Stacked rack modules use the cabinet guides. Sneak and use the reel in the air to cancel the first pick or, when idle, cycle through straight, suspended, ground, conduit and tray modes. For tray pulls, select the two openings.
+- Rename a tag at an anvil and use it on a cable. Sneak and use the tag to remove the nearest marker. Aim at a strand to read its label.
+- The full installation test uses 21 racks across three rows, 72 sockets per rack and 756 inter-rack cables. Each rack connects to both neighbours. The first and last racks share a return path in dedicated slots along the U-shaped overhead tray.
