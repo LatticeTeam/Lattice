@@ -38,6 +38,7 @@ public final class LineNetwork {
     private final List<Consumer<Change>> listeners = new ArrayList<>();
     private final Runnable dirty;
     private long geometryVersion;
+    private LineSampleStore samples;
 
     long geometryVersion() {
         return geometryVersion;
@@ -54,7 +55,41 @@ public final class LineNetwork {
 
     /** Gets the server dimension's persistent network without loading endpoint chunks. */
     public static LineNetwork get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(LineStorage.FACTORY, "lattice_lines").network;
+        var storage = level.getDataStorage();
+        var net = storage.computeIfAbsent(LineStorage.FACTORY, "lattice_lines").network;
+        if (net.samples == null && LineData.enabled())
+            net.samples = storage.computeIfAbsent(LineSampleStore.FACTORY, "lattice_line_samples");
+        return net;
+    }
+
+    LineSampleStore samples() {
+        if (samples == null) samples = new LineSampleStore();
+        return samples;
+    }
+
+    /**
+     * Opens a server-thread channel for an installed line. Sample writes never edit the line
+     * or rebuild geometry. Removing or changing the resolved path releases its samples.
+     */
+    public LineSamples data(UUID line, LineData type) {
+        return samples().view(this, line, type);
+    }
+
+    /**
+     * Visits the loaded parts due at this game tick for a channel with a tracking period.
+     * Call only while simulation is needed. The callback may edit values, keeping topology fixed.
+     */
+    public void forEachDue(LineData type, long gameTime, Consumer<LineSamples.Part> action) {
+        samples().forEachDue(type, gameTime, action);
+    }
+
+    /**
+     * Activates or retires a packed X/Z chunk in a detached simulation. Server networks
+     * follow the world's chunk events automatically. Unloading preserves stored values.
+     */
+    public void setChunkLoaded(long chunk, boolean loaded) {
+        if (loaded) samples().enter(this, chunk);
+        else samples().leave(this, chunk);
     }
 
     /** A centreline edge with its start distance and outer radius in blocks. */
@@ -559,7 +594,8 @@ public final class LineNetwork {
         Map<UUID, LinePath> staged = new HashMap<>();
         Map<UUID, List<Pass>> pending = new HashMap<>();
         for (Line l : dependencyOrder(additions)) {
-            boolean reuse = lines.containsKey(l.id()) && line(l.id()).route().equals(l.route());
+            boolean reuse = lines.containsKey(l.id()) && line(l.id()).type().equals(l.type())
+                    && line(l.id()).route().equals(l.route());
             for (Section section : l.route()) {
                 if (!(section instanceof Pass pass)) continue;
                 UUID host = pass.carrier();
@@ -581,6 +617,10 @@ public final class LineNetwork {
             LinePath path = reuse ? path(l.id()) : resolve(l.route(), staged, removed);
             for (var item : l.attachments())
                 if (item.distance() > path.length() + 1e-8) throw new IllegalArgumentException("Attachment outside path");
+            if (!reuse) {
+                for (var type : LineData.types())
+                    if (l.type().equals(type.tracked) && type.count == 0) type.cells(path.length());
+            }
             staged.put(l.id(), path);
         }
 
@@ -588,6 +628,8 @@ public final class LineNetwork {
         var disconnected = new ArrayList<Link>();
         var retained = new HashSet<UUID>();
         for (Line l : before) {
+            if (samples != null && paths.get(l.id()) != staged.get(l.id()))
+                samples.invalidate(l.id(), paths.get(l.id()));
             l.interfaces().forEach(end -> {
                 owners.remove(end.port());
                 if (!newOwners.containsKey(end.port())) {
@@ -610,6 +652,7 @@ public final class LineNetwork {
             paths.put(l.id(), path);
             reserve(l.id(), l.route());
             index.update(l.id(), path, l.radius(), true);
+            if (samples != null) samples.activate(this, l, null);
         }
         owners.putAll(newOwners);
         for (Link joint : connected) {

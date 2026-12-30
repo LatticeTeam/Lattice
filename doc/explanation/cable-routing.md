@@ -59,6 +59,41 @@ var restored = network.detach(fitted, device);
 
 `LinePull` 从指定入口沿可穿行的线路、已接合的端口和分支接口寻找通往接收端的最短可用径路。仅仅交叉、共用挂点或碰巧相邻的线路保持独立。接入模组可以在预览后核算用量，安装时重新检查槽位。已安装路线按实际经过的区间保存。
 
+## 线路分段数据
+
+在两端的公共初始化阶段注册 `LineData`。同一条线可同时保存多个独立数据项。示例中每次连续经过一个 X/Z 区块有 16 个两位冰量值，共用 4 字节。温度沿全线每格取一个样本，默认值为 20。
+
+```java
+var ice = LineData.register(ResourceLocation.parse("example:ice"),
+        LineData.packed(16, 2).track(carrierType, 32).persistent().synchronizedToClient());
+var heat = LineData.register(ResourceLocation.parse("example:heat"),
+        LineData.perLength(1, 8).defaultValue(20).persistent());
+```
+
+`packed` 按区块内实际弧长等分。线路折返时，每次经过同一区块都有独立的 `Part.visit()` 编号。`perLength` 从 A 端连续计距，以采样段中点所属区块保存数值，只有末段可以短于指定长度。位宽支持 1～32，每段全为默认值时释放数值存储。
+
+```java
+var grades = network.data(line.id(), ice);
+grades.set(2.5, 3);
+int grade = grades.get(worldPoint);
+grades.visit(from, to, (part, slot) -> {
+    double distance = part.distance(slot, part.random(slot).nextDouble(.1, .9));
+    if (distance < Math.min(from, to) || distance > Math.max(from, to)) return;
+    if (part.get(slot) > 0) {
+        part.set(slot, 0);
+        part.signal(1 << slot);
+    }
+});
+```
+
+示例假定线长至少 2.5 格，且起止距离都在线上。`visit` 按走行顺序访问首尾所在的采样段及中间各段。示例额外检查段内固定随机点，扫过该点才清零。只想处理已加载区域时检查 `part.loaded()`。
+
+宿主调用 `network.forEachDue(ice, level.getGameTime(), part -> { ... })` 推进模拟。这里的 32 表示每个已加载区块每 32 游戏刻轮到一次。宿主自行决定是否调用、如何更新和是否补算停用时间。直接读写某个距离无需开启周期调度。
+
+持久化值在维度的 `lattice_line_samples` 中单独保存。标签和插接变化保留数值，替换路径或移除线路会清空相应数据。修改采样布局时请使用新的数据项 ID。
+
+客户端用 `ice.client(lineId, path)` 读取当前追踪的值，传入完整且方向相同的中心线。每个区块只发送勾选同步的数据项，变更在刻末合并。单次经过的同步数值上限为 512 KiB，较大的区块批次自动分页。`part.signal` 的标志位按位或合并，客户端在本刻结束前通过 `part.flags()` 读取。存档和新订阅的快照仅含当前数值。
+
 ## 局部查询与验证
 
 空间索引沿线路覆盖的区块建立。10 km 直线在水平面从 (0.5, 0.5) 到 (6000.5, 8000.5) 时，中心线经过 876 个区块。实际登记还会计入线径。在中部选线或剪线可以直接使用已保存的几何。接入模组可订阅提交后的变化，或查询移动接触体与线路相遇的时间区间。

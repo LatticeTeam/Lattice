@@ -59,6 +59,41 @@ On physical removal or replacement, the host asks `LineBlocks` to release the af
 
 `LinePull` finds a shortest available route from an entry to the receiver through lines with capacity, joined openings and taps. Crossings, common supports and proximity alone leave lines independent. The host can check material requirements after preview. Installation rechecks capacity and retains the actual intervals traversed.
 
+## Sampled line data
+
+Register each `LineData` channel during common setup on both sides. A line can hold multiple independent channels. Here each continuous visit to an X/Z chunk holds sixteen two-bit ice grades in four bytes. Temperature uses a one-block step along the whole line and defaults to 20.
+
+```java
+var ice = LineData.register(ResourceLocation.parse("example:ice"),
+        LineData.packed(16, 2).track(carrierType, 32).persistent().synchronizedToClient());
+var heat = LineData.register(ResourceLocation.parse("example:heat"),
+        LineData.perLength(1, 8).defaultValue(20).persistent());
+```
+
+`packed` divides each visit by arc length. `Part.visit()` distinguishes repeated visits to the same chunk. `perLength` measures from A across chunk boundaries. Each cell belongs to the chunk containing its midpoint. Only the last cell can be short. Samples use 1–32 bits. A part releases its packed values when all slots return to default.
+
+```java
+var grades = network.data(line.id(), ice);
+grades.set(2.5, 3);
+int grade = grades.get(worldPoint);
+grades.visit(from, to, (part, slot) -> {
+    double distance = part.distance(slot, part.random(slot).nextDouble(.1, .9));
+    if (distance < Math.min(from, to) || distance > Math.max(from, to)) return;
+    if (part.get(slot) > 0) {
+        part.set(slot, 0);
+        part.signal(1 << slot);
+    }
+});
+```
+
+This example assumes at least 2.5 blocks of cable and both distances on the line. `visit` includes the cells containing both endpoints in travel order. The extra distance check clears only the reproducible random points actually crossed. Check `part.loaded()` to restrict edits to loaded areas.
+
+Call `network.forEachDue(ice, level.getGameTime(), part -> { ... })` to run a simulation. The example schedules each loaded chunk once every 32 game ticks. The host controls when to call, how to update samples and whether to account for time skipped. Direct access works independently of scheduling.
+
+Persistent channels use the dimension's separate `lattice_line_samples` storage. Labels and plug edits preserve samples. Replacing a resolved path or removing a line clears the affected values. Use a new channel ID for changes to the layout.
+
+On the client, `ice.client(lineId, path)` reads watched values using the complete centreline in server order. Synced channels batch changes per chunk at tick end. Each visit can hold up to 512 KiB of synced values. Large batches split into pages. Read `part.flags()` before the client tick ends for the bitwise union of `part.signal` flags. Saves and initial snapshots contain only current values.
+
 ## Local queries and verification
 
 The spatial index follows the chunks touched by a line. The centreline of a 10 km horizontal run from (0.5, 0.5) to (6000.5, 8000.5) crosses 876 chunks. Coverage also accounts for radius. Picking or cutting in the middle uses saved geometry. The host can subscribe to committed edits and query contact intervals for a moving collector.
