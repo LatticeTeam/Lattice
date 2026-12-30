@@ -505,6 +505,15 @@ public final class LineNetwork {
         return Contacts.sweep(index.query(start, end, radius), start, end, radius);
     }
 
+    /**
+     * Returns a snapshot of candidate line IDs for a packed world chunk on the owning thread.
+     * The spatial index includes cable radii. Use {@link LinePath#chunkIntervals()} for exact
+     * centreline distances. This query only reads the index and keeps no chunks loaded.
+     */
+    public Set<UUID> linesInChunk(long chunk) {
+        return index.inChunk(chunk);
+    }
+
     int chunkCount() {
         return index.size();
     }

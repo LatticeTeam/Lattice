@@ -73,6 +73,14 @@ final class LineIndex {
         return result;
     }
 
+    Set<UUID> inChunk(long chunk) {
+        var bucket = chunks.get(chunk);
+        if (bucket == null) return Set.of();
+        var result = new HashSet<UUID>();
+        for (var segment : bucket) result.add(segment.id());
+        return Set.copyOf(result);
+    }
+
     int size() {
         return chunks.size();
     }
