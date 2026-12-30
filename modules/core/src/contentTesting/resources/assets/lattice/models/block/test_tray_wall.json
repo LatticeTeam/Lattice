@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {"particle": "minecraft:block/iron_block", "base": "minecraft:block/polished_deepslate"},
+  "elements": [
+    {"from": [12, 5, 4], "to": [13, 16, 12],
+     "faces": {"up": {"texture": "#base", "uv": [2, 2, 14, 14]}, "down": {"texture": "#base", "uv": [2, 2, 14, 14]}, "north": {"texture": "#base", "uv": [2, 2, 14, 14]}, "south": {"texture": "#base", "uv": [2, 2, 14, 14]}, "east": {"texture": "#base", "uv": [2, 2, 14, 14]}, "west": {"texture": "#base", "uv": [2, 2, 14, 14]}}}
+  ]
+}

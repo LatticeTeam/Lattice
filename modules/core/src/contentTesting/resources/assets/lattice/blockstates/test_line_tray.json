@@ -1,0 +1,24 @@
+{
+  "multipart": [
+    {"when": {"facing": "east", "bend": "false"}, "apply": {"model": "lattice:block/test_line_tray", "y": 0}},
+    {"when": {"facing": "south", "bend": "false"}, "apply": {"model": "lattice:block/test_line_tray", "y": 90}},
+    {"when": {"facing": "west", "bend": "false"}, "apply": {"model": "lattice:block/test_line_tray", "y": 180}},
+    {"when": {"facing": "north", "bend": "false"}, "apply": {"model": "lattice:block/test_line_tray", "y": 270}},
+    {"when": {"facing": "east", "bend": "true"}, "apply": {"model": "lattice:block/test_tray_bend", "y": 0}},
+    {"when": {"facing": "south", "bend": "true"}, "apply": {"model": "lattice:block/test_tray_bend", "y": 90}},
+    {"when": {"facing": "west", "bend": "true"}, "apply": {"model": "lattice:block/test_tray_bend", "y": 180}},
+    {"when": {"facing": "north", "bend": "true"}, "apply": {"model": "lattice:block/test_tray_bend", "y": 270}},
+    {"when": {"facing": "east", "bend": "true", "wired": "false"}, "apply": {"model": "lattice:block/test_tray_wall", "y": 0}},
+    {"when": {"facing": "south", "bend": "true", "wired": "false"}, "apply": {"model": "lattice:block/test_tray_wall", "y": 90}},
+    {"when": {"facing": "west", "bend": "true", "wired": "false"}, "apply": {"model": "lattice:block/test_tray_wall", "y": 180}},
+    {"when": {"facing": "north", "bend": "true", "wired": "false"}, "apply": {"model": "lattice:block/test_tray_wall", "y": 270}},
+    {"when": {"facing": "east", "bend": "true", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_outlet", "y": 0}},
+    {"when": {"facing": "south", "bend": "true", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_outlet", "y": 90}},
+    {"when": {"facing": "west", "bend": "true", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_outlet", "y": 180}},
+    {"when": {"facing": "north", "bend": "true", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_outlet", "y": 270}},
+    {"when": {"facing": "east", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_wire", "y": 0}},
+    {"when": {"facing": "south", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_wire", "y": 90}},
+    {"when": {"facing": "west", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_wire", "y": 180}},
+    {"when": {"facing": "north", "wired": "true"}, "apply": {"model": "lattice:block/test_tray_wire", "y": 270}}
+  ]
+}

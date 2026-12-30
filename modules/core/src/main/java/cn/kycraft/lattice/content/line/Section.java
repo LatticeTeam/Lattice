@@ -63,8 +63,10 @@ public sealed interface Section {
                 throw new IllegalArgumentException("Invalid carrier interval");
         }
 
-        boolean overlaps(Pass other) {
-            return slot == other.slot && Math.min(from, to) < Math.max(other.from, other.to)
+        /** True when both passes occupy a positive length of the same slot on the same line. */
+        public boolean overlaps(Pass other) {
+            return carrier.equals(other.carrier) && slot == other.slot
+                    && Math.min(from, to) < Math.max(other.from, other.to)
                     && Math.min(other.from, other.to) < Math.max(from, to);
         }
     }

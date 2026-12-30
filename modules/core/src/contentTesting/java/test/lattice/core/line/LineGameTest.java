@@ -2,19 +2,28 @@ package test.lattice.core.line;
 
 import cn.kycraft.lattice.content.line.Line;
 import cn.kycraft.lattice.content.line.LineBlocks;
-import cn.kycraft.lattice.content.line.LinePull;
-import cn.kycraft.lattice.content.line.Section;
-import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import cn.kycraft.lattice.content.line.LineNetwork;
+import cn.kycraft.lattice.content.line.LinePull;
 import cn.kycraft.lattice.content.line.LineRouting;
+import cn.kycraft.lattice.content.line.Section;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
 import java.util.List;
@@ -143,6 +152,96 @@ public final class LineGameTest {
             LineBlocks.remove(level, base.east(i), LEFT);
             LineBlocks.remove(level, base.east(i), RIGHT);
         }
+        helper.succeed();
+    }
+
+    private static boolean place(Player player, Block block, BlockPos pos) {
+        player.setYRot(-90);
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(block));
+        var hit = new BlockHitResult(Vec3.atBottomCenterOf(pos), Direction.UP, pos.below(), false);
+        return player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit)).consumesAction();
+    }
+
+    /** Places both development items, pulls in both directions and breaks each half of the slope. */
+    @GameTest(templateNamespace = "lattice", template = "empty")
+    public static void inclinedTray(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var player = helper.makeMockPlayer(GameType.CREATIVE);
+        var base = helper.absolutePos(new BlockPos(0, 1, 1));
+        var low = base.east();
+        var high = low.above();
+        var end = high.east();
+        var flat = TestTrays.FLAT.getEntry();
+        var slope = TestTrays.SLOPE.getEntry();
+        var net = LineNetwork.get(level);
+        for (var pos : List.of(base, low, end)) level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(high, Blocks.STONE.defaultBlockState());
+        helper.assertTrue(!place(player, slope, low) && level.isEmptyBlock(low) && level.getBlockState(high).is(Blocks.STONE),
+                "Blocked slope changed the world");
+        level.removeBlock(high, false);
+        helper.assertTrue(place(player, flat, base) && place(player, slope, low) && place(player, flat, end),
+                "Could not place tray items");
+        helper.assertTrue(level.getBlockState(high).is(slope), "Upper half missing");
+        var hit = new BlockHitResult(Vec3.atCenterOf(high), Direction.UP, high, false);
+        level.getBlockState(high).useItemOn(new ItemStack(Items.REDSTONE), level, player, InteractionHand.MAIN_HAND, hit);
+        helper.assertTrue(level.getBlockState(high).getValue(TraySample.WIRED)
+                && level.getBlockState(low).getValue(TraySample.WIRED), "Slope sample missing");
+        var first = LineBlocks.find(net, base, TestTrays.CHANNEL).orElseThrow();
+        var last = LineBlocks.find(net, end, TestTrays.CHANNEL).orElseThrow();
+        var route = LinePull.route(net, first.a().port(), last.b().port()).orElseThrow();
+        var back = net.preview(LinePull.route(net, last.b().port(), first.a().port()).orElseThrow());
+        var wire = Line.create(TraySample.WIRE, .02, route);
+        net.install(wire);
+        var path = net.path(wire.id());
+        double length = 2 + Math.sqrt(2);
+        helper.assertTrue(Math.abs(path.length() - length) < 1e-8 && Math.abs(back.length() - length) < 1e-8
+                && back.at(0).equals(path.at(path.length())), "Unexpected slope length or direction");
+        level.removeBlock(high, false);
+        helper.assertTrue(level.isEmptyBlock(low) && LineBlocks.find(net, low, TestTrays.CHANNEL).isEmpty()
+                && LineBlocks.find(net, high, TestTrays.CHANNEL).isEmpty(), "Partial slope after upper break");
+        helper.assertTrue(Math.abs(net.path(wire.id()).length() - length) < 1e-8
+                && net.path(wire.id()).at(1.5).distanceTo(path.at(1.5)) < 1e-8, "Existing line moved");
+        net.remove(wire.id(), net.line(wire.id()).revision());
+        helper.assertTrue(place(player, slope, low), "Could not reinstall slope");
+        level.removeBlock(low, false);
+        helper.assertTrue(level.isEmptyBlock(high), "Partial slope after lower break");
+        level.removeBlock(base, false);
+        level.removeBlock(end, false);
+        helper.succeed();
+    }
+
+    /** Exercises real item clicks and checks both the sample's socket and the elbow's collision opening. */
+    @GameTest(templateNamespace = "lattice", template = "empty")
+    public static void trayOutlet(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var player = helper.makeMockPlayer(GameType.CREATIVE);
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var net = LineNetwork.get(level);
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        helper.assertTrue(place(player, TestTrays.FLAT.getEntry(), pos), "Could not place sample");
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        var redstone = new ItemStack(Items.REDSTONE);
+        level.getBlockState(pos).useItemOn(redstone, level, player, InteractionHand.MAIN_HAND, hit);
+        var host = LineBlocks.find(net, pos, TestTrays.CHANNEL).orElseThrow();
+        var sample = net.members(host.id()).keySet().iterator().next();
+        var socket = new Line.Port(java.util.UUID.randomUUID(), "device");
+        net.connect(net.line(sample).b().port(), socket);
+        var outlet = net.path(sample).at(1);
+        level.getBlockState(pos).useItemOn(ItemStack.EMPTY, level, player, InteractionHand.MAIN_HAND, hit);
+        var bend = LineBlocks.find(net, pos, TestTrays.CHANNEL).orElseThrow();
+        var path = net.path(bend.id());
+        helper.assertTrue(path.at(path.length()).equals(Vec3.atCenterOf(pos).relative(Direction.UP, .5)),
+                "New route did not turn up");
+        helper.assertTrue(net.path(sample).at(1).equals(outlet)
+                && net.mate(socket).orElseThrow().equals(net.line(sample).b().port()), "Outgoing wire changed");
+        helper.assertTrue(level.getBlockState(pos).getCollisionShape(level, pos).toAabbs().stream()
+                .noneMatch(box -> box.contains(.78, .5, .5)), "Opening blocked");
+        level.getBlockState(pos).useItemOn(redstone, level, player, InteractionHand.MAIN_HAND, hit);
+        helper.assertTrue(level.getBlockState(pos).getCollisionShape(level, pos).toAabbs().stream()
+                .anyMatch(box -> box.contains(.78, .5, .5)), "Opening did not close");
+        helper.assertTrue(LineBlocks.find(net, pos, TestTrays.CHANNEL).orElseThrow().id().equals(bend.id()),
+                "Removing a wire replaced the tray");
+        level.removeBlock(pos, false);
         helper.succeed();
     }
 }

@@ -124,7 +124,7 @@ public final class LineBlocks {
         }
     }
 
-    private static Direction face(Vec3 point) {
+    static Direction face(Vec3 point) {
         if (point.x == 0) return Direction.WEST;
         if (point.x == 1) return Direction.EAST;
         if (point.y == 0) return Direction.DOWN;

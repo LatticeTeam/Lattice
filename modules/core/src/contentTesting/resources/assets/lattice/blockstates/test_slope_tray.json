@@ -1,0 +1,20 @@
+{
+  "multipart": [
+    {"when": {"facing": "east", "half": "lower"}, "apply": {"model": "lattice:block/test_slope_lower", "y": 0}},
+    {"when": {"facing": "south", "half": "lower"}, "apply": {"model": "lattice:block/test_slope_lower", "y": 90}},
+    {"when": {"facing": "west", "half": "lower"}, "apply": {"model": "lattice:block/test_slope_lower", "y": 180}},
+    {"when": {"facing": "north", "half": "lower"}, "apply": {"model": "lattice:block/test_slope_lower", "y": 270}},
+    {"when": {"facing": "east", "half": "upper"}, "apply": {"model": "lattice:block/test_slope_upper", "y": 0}},
+    {"when": {"facing": "south", "half": "upper"}, "apply": {"model": "lattice:block/test_slope_upper", "y": 90}},
+    {"when": {"facing": "west", "half": "upper"}, "apply": {"model": "lattice:block/test_slope_upper", "y": 180}},
+    {"when": {"facing": "north", "half": "upper"}, "apply": {"model": "lattice:block/test_slope_upper", "y": 270}},
+    {"when": {"facing": "east", "half": "lower", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_lower", "y": 0}},
+    {"when": {"facing": "south", "half": "lower", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_lower", "y": 90}},
+    {"when": {"facing": "west", "half": "lower", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_lower", "y": 180}},
+    {"when": {"facing": "north", "half": "lower", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_lower", "y": 270}},
+    {"when": {"facing": "east", "half": "upper", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_upper", "y": 0}},
+    {"when": {"facing": "south", "half": "upper", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_upper", "y": 90}},
+    {"when": {"facing": "west", "half": "upper", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_upper", "y": 180}},
+    {"when": {"facing": "north", "half": "upper", "wired": "true"}, "apply": {"model": "lattice:block/test_slope_wire_upper", "y": 270}}
+  ]
+}

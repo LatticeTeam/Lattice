@@ -1,4 +1,6 @@
 {
+  "block.lattice.test_line_tray": "Test Cable Tray",
+  "block.lattice.test_slope_tray": "Test Inclined Cable Tray",
   "block.lattice.test_fluid_block": "Test Fluid",
   "item.lattice.test_fluid_bucket": "Test Fluid Bucket",
   "fluid_type.lattice.test_fluid": "Test Fluid",

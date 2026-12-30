@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {"particle": "minecraft:block/iron_block", "wire": "minecraft:block/orange_concrete"},
+  "elements": [
+    {"from": [-3.31371, 15, 7], "to": [8, 17, 9], "rotation": {"origin": [8, 16, 8], "axis": "z", "angle": 45},
+     "faces": {"up": {"texture": "#wire", "uv": [2, 2, 14, 14]}, "down": {"texture": "#wire", "uv": [2, 2, 14, 14]}, "north": {"texture": "#wire", "uv": [2, 2, 14, 14]}, "south": {"texture": "#wire", "uv": [2, 2, 14, 14]}, "east": {"texture": "#wire", "uv": [2, 2, 14, 14]}, "west": {"texture": "#wire", "uv": [2, 2, 14, 14]}}}
+  ]
+}
