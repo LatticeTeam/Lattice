@@ -7,6 +7,7 @@ Java method signatures and member descriptions live in [Javadoc](https://lib.kyc
 | Page | Content |
 | --- | --- |
 | [Gamepad input](gamepads.md) | Hotplug, button edges, stick and trigger calibration, focus and tests |
+| [Handheld documents](handheld-documents.md) | Register custom page sizes, draw text and tables, and inspect a page with zoom and pan |
 | [Build and Verification Entries](verification.md) | Gradle tasks, standalone GL, client acceptance, and evidence boundaries |
 | [Real-Asset Wardrobe Swap and MC Equipment Example](wardrobe-example.md) | RibbonDress texture/model swap, MC held items, client screenshots, and performance comparison |
 | [Content Integration: Block and Item Model Resources](model-content.md) | blockstate variant rules, the placeholder model's role, the two item-model forms, three-step BEWLR setup, and the display transform table |

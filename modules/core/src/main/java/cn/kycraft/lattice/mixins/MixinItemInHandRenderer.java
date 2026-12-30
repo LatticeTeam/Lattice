@@ -33,7 +33,8 @@ public class MixinItemInHandRenderer {
             int combinedLight,
             CallbackInfo ci
     ) {
-        if (!stack.isEmpty() && stack.getItem() instanceof ISpecialRenderingItem) {
+        if (!stack.isEmpty() && (stack.getItem() instanceof ISpecialRenderingItem
+                || SpecialRenderingRegistry.rendererFor(stack.getItem()) != null)) {
             SpecialRenderingRegistry.render((ItemInHandRenderer) (Object) this, player, partialTicks, pitch, hand, swingProgress, stack, equippedProgress, poseStack, buffer, combinedLight);
             poseStack.popPose();
             ci.cancel();
