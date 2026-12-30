@@ -54,7 +54,7 @@ public final class LinePull {
             UUID id = network.owner(step.port).orElse(null);
             if (id == null) continue;
             Line line = network.line(id);
-            if (line.slots() == 0) continue;
+            if (line.slots() == 0 || network.inlineTerminal(step.port)) continue;
             double from = distance(line, step.port);
             Vec3 position = network.path(id).at(from);
             network.mate(step.port).ifPresent(mate -> network.owner(mate).ifPresent(other -> {
@@ -64,7 +64,7 @@ public final class LinePull {
                     offer(new Step(mate, step.length, step, null));
             }));
             var occupancy = network.members(id);
-            line.interfaces().forEach(end -> {
+            line.routeEnds().forEach(end -> {
                 Port port = end.port();
                 double to = distance(line, port);
                 if (from == to) {
@@ -73,6 +73,8 @@ public final class LinePull {
                 }
                 for (int slot = 0; slot < line.slots(); slot++) {
                     var pass = new Pass(id, from, to, slot);
+                    if (line.attachments().stream().anyMatch(f -> f.slot() == pass.slot()
+                            && Math.min(from, to) < f.to() && Math.max(from, to) > f.from())) continue;
                     if (occupancy.values().stream().flatMap(List::stream).anyMatch(pass::overlaps)) continue;
                     offer(new Step(port, step.length + Math.abs(to - from), step, pass));
                     break;

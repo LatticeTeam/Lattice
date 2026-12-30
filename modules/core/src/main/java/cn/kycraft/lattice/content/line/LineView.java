@@ -35,7 +35,9 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
         /** Intermediate fitting or printed tag. */
         ATTACHMENT,
         /** Fixed receptacle on a device panel. */
-        SOCKET
+        SOCKET,
+        /** Centre of a series fitting. Its fitting identifier selects the body model. */
+        INLINE
     }
 
     /** Direction points into the line at a plug, along the path at a tap, and out of a device at a socket.
@@ -60,12 +62,17 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
     /** Queries the existing spatial index on the network thread and clips the result to a local cube. */
     public static Map<UUID, List<LineView>> capture(LineNetwork net, Vec3 centre, double range,
                                                      Predicate<ResourceLocation> include) {
+        return captureLines(net, centre, range, line -> include.test(line.type()));
+    }
+
+    static Map<UUID, List<LineView>> captureLines(LineNetwork net, Vec3 centre, double range,
+                                                  Predicate<Line> include) {
         var edges = new HashMap<UUID, List<LineNetwork.Segment>>();
         for (var edge : net.nearby(centre, range)) {
             var line = net.line(edge.id());
             if (line.route().get(net.path(edge.id()).sectionAt(edge.distance())) instanceof Section.Pass pass
                     && net.line(pass.carrier()).hideContents()) continue;
-            if (include.test(line.type()))
+            if (include.test(line))
                 edges.computeIfAbsent(edge.id(), key -> new ArrayList<>()).add(edge);
         }
         var result = new HashMap<UUID, List<LineView>>();
@@ -105,6 +112,14 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
             marks.add(plug(net, Kind.B, points.getLast(), points.get(points.size() - 2).subtract(points.getLast()),
                     line.b().label(), line.b()));
         for (var attachment : line.attachments()) {
+            if (attachment.inline()) {
+                if (attachment.distance() >= from && attachment.distance() <= to) {
+                    var axis = path.at(attachment.to()).subtract(path.at(attachment.from())).normalize();
+                    marks.add(new Mark(Kind.INLINE, path.at(attachment.distance()), axis, visible(attachment.label()),
+                            Optional.of(attachment.type()), true));
+                }
+                continue;
+            }
             double distance = attachment.distance();
             if (distance < from || distance > to) continue;
             Vec3 tangent = path.at(Math.min(distance + .001, to)).subtract(path.at(Math.max(distance - .001, from)));

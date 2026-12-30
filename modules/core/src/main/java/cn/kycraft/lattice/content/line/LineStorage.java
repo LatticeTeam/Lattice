@@ -65,7 +65,9 @@ final class LineStorage extends SavedData {
             ResourceLocation.CODEC.fieldOf("type").forGetter(Line.Attachment::type),
             Codec.DOUBLE.fieldOf("distance").forGetter(Line.Attachment::distance),
             LABEL.optionalFieldOf("label", Label.EMPTY).forGetter(Line.Attachment::label),
-            END.optionalFieldOf("tap").forGetter(Line.Attachment::tap)
+            END.listOf().fieldOf("interfaces").forGetter(Line.Attachment::interfaces),
+            Codec.INT.optionalFieldOf("slot", -1).forGetter(Line.Attachment::slot),
+            Codec.DOUBLE.optionalFieldOf("length", 0d).forGetter(Line.Attachment::length)
     ).apply(i, Line.Attachment::new));
     private static final Codec<Line> LINE = RecordCodecBuilder.create(i -> i.group(
             UUIDUtil.CODEC.fieldOf("id").forGetter(Line::id),
@@ -84,7 +86,7 @@ final class LineStorage extends SavedData {
     ).apply(i, Line::new));
 
     static LineStorage load(CompoundTag tag, HolderLookup.Provider provider) {
-        if (tag.getInt("version") != 2) throw new IllegalArgumentException("Unknown line data version");
+        if (tag.getInt("version") != 3) throw new IllegalArgumentException("Unknown line data version");
         var storage = new LineStorage();
         storage.network.installAll(LINE.listOf().parse(NbtOps.INSTANCE, tag.get("lines")).getOrThrow());
         SOCKET.listOf().parse(NbtOps.INSTANCE, tag.get("sockets")).getOrThrow().forEach(storage.network::installSocket);
@@ -96,10 +98,12 @@ final class LineStorage extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
-        tag.putInt("version", 2);
+        tag.putInt("version", 3);
         tag.put("lines", LINE.listOf().encodeStart(NbtOps.INSTANCE, network.lines()).getOrThrow());
         tag.put("sockets", SOCKET.listOf().encodeStart(NbtOps.INSTANCE, network.sockets()).getOrThrow());
-        tag.put("links", LINK.listOf().encodeStart(NbtOps.INSTANCE, network.links()).getOrThrow());
+        tag.put("links", LINK.listOf().encodeStart(NbtOps.INSTANCE, network.links().stream()
+                .filter(link -> !network.inlineTerminal(link.first()) && !network.inlineTerminal(link.second()))
+                .toList()).getOrThrow());
         return tag;
     }
 }

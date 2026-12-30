@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.content.line;
 
+import cn.kycraft.lattice.content.line.Line.Attachment;
 import cn.kycraft.lattice.content.line.Line.Port;
 import cn.kycraft.lattice.content.line.Section.Pass;
 import net.minecraft.server.level.ServerLevel;
@@ -134,6 +135,9 @@ public final class LineNetwork {
     /** Updates one line and re-resolves affected occupants. A failed edit leaves the entire group unchanged. */
     public void update(Line next) {
         Line old = line(next.id());
+        if (!old.attachments().stream().filter(Attachment::inline).toList()
+                .equals(next.attachments().stream().filter(Attachment::inline).toList()))
+            throw new IllegalStateException("Edit inline fittings through attach, detach or reshape");
         if (old.fixed() != next.fixed() || old.fixed() && (!old.route().equals(next.route())
                 || !old.type().equals(next.type()) || !old.a().id().equals(next.a().id()) || !old.b().id().equals(next.b().id())))
             throw new IllegalStateException("Fixed insert must stay with its carrier");
@@ -171,13 +175,14 @@ public final class LineNetwork {
                 throw new IllegalArgumentException("Expected top-level carrier");
             double length = preview(route).length();
             before.add(carrier);
-            after.add(reposition(carrier, route, length));
+            Line moved = reposition(carrier, route, length);
+            after.add(moved);
             members(carrier.id()).forEach((id, passes) -> {
                 Line insert = line(id);
                 if (!insert.fixed()) throw new IllegalStateException("Independently routed occupant");
-                var pass = new Pass(carrier.id(), 0, length, passes.getFirst().slot());
+                var pass = FixedSlot.reshape(passes.getFirst(), carrier, moved, length);
                 before.add(insert);
-                after.add(reposition(insert, List.of(pass), length));
+                after.add(reposition(insert, List.of(pass), pass.to() - pass.from()));
             });
         });
         replace(before, after);
@@ -185,8 +190,8 @@ public final class LineNetwork {
 
     private Line reposition(Line line, List<Section> route, double length) {
         double old = path(line.id()).length();
-        var attachments = line.attachments().stream().map(item -> new Line.Attachment(item.type(),
-                item.distance() / old * length, item.label(), item.tap())).toList();
+        var attachments = line.attachments().stream()
+                .map(item -> item.at(item.distance() / old * length)).toList();
         return line.edit(route, attachments);
     }
 
@@ -214,6 +219,7 @@ public final class LineNetwork {
     /**
      * Cuts only the selected line. The first piece retains its identity. Outer ends retain
      * their connections. Occupants crossing the cut receive two consecutive route references.
+     * Fixed assemblies use {@link #attach} to split a conductor without cutting its carrier.
      * Material distances are in blocks from A. The two pieces inherit labels and host data.
      */
     public List<Line> cut(UUID id, long revision, double distance, AtCut fittings) {
@@ -245,7 +251,7 @@ public final class LineNetwork {
         for (var item : old.attachments()) {
             if (item.distance() < from || item.distance() == from && (from < to || fittings == AtCut.A)) a.add(item);
             if (item.distance() > to || item.distance() == to && (from < to || fittings == AtCut.B))
-                b.add(new Line.Attachment(item.type(), item.distance() - to, item.label(), item.tap()));
+                b.add(item.at(item.distance() - to));
         }
         var pieces = new ArrayList<Line>(2);
         if (from > 0) pieces.add(old.edit(path.portion(old.route(), 0, from), a)
@@ -299,11 +305,64 @@ public final class LineNetwork {
         return Optional.ofNullable(lines.get(id));
     }
 
-    /** Gets the insert fastened to a whole slot. Material distances match its carrier from A to B. */
+    /** Returns the fixed insert only when a single piece spans the entire slot. */
     public Optional<Line> fixedInsert(UUID carrier, int slot) {
-        return members.getOrDefault(carrier, Map.of()).entrySet().stream()
-                .filter(entry -> entry.getValue().getFirst().slot() == slot)
-                .map(entry -> line(entry.getKey())).filter(Line::fixed).findFirst();
+        return fixedInsertAt(carrier, slot, 0)
+                .filter(piece -> FixedSlot.interval(piece).to() == path(carrier).length());
+    }
+
+    /**
+     * Finds the fixed piece beneath a station in blocks from carrier A. Both outer endpoints
+     * belong to the wire. A fitting owns its closed interval, where this returns empty.
+     */
+    public Optional<Line> fixedInsertAt(UUID carrier, int slot, double distance) {
+        for (var entry : members.getOrDefault(carrier, Map.of()).entrySet()) {
+            Pass pass = entry.getValue().getFirst();
+            if (pass.slot() != slot || !line(entry.getKey()).fixed()) continue;
+            if ((distance > pass.from() || distance == 0 && pass.from() == 0)
+                    && (distance < pass.to() || distance == pass.to() && distance == path(carrier).length()))
+                return Optional.of(line(entry.getKey()));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Splices a two-interface fitting into one fixed conductor in a single change. The carrier
+     * and the piece toward A retain their identities. Returns the updated carrier. A stale
+     * snapshot, overlap, covered tap or insufficient room on either side aborts the change.
+     */
+    public Line attach(Line carrier, Attachment device) {
+        if (!device.inline()) throw new IllegalArgumentException("Expected a two-interface attachment");
+        Line old = fixedInsertAt(carrier.id(), device.slot(), device.distance())
+                .orElseThrow(() -> new IllegalArgumentException("No fixed conductor at this station"));
+        var fittings = new ArrayList<>(carrier.attachments());
+        fittings.add(device);
+        var next = carrier.edit(carrier.route(), fittings);
+        var pieces = FixedSlot.split(old, device);
+        replace(List.of(carrier, old), List.of(next, pieces.getFirst(), pieces.getLast()));
+        return next;
+    }
+
+    /**
+     * Removes one installed series fitting and rejoins its fixed pieces atomically. Returns
+     * the updated carrier. Stale snapshots and differently labelled or specified pieces fail.
+     */
+    public Line detach(Line carrier, Attachment device) {
+        var fittings = new ArrayList<>(carrier.attachments());
+        if (!device.inline() || !fittings.remove(device))
+            throw new IllegalArgumentException("Missing inline attachment");
+        var next = carrier.edit(carrier.route(), fittings);
+        if (!carrier.equals(line(carrier.id()))) throw new IllegalStateException("Stale installation");
+        Line left = line(owners.get(mate(device.interfaces().getFirst().port()).orElseThrow()));
+        Line right = line(owners.get(mate(device.interfaces().getLast().port()).orElseThrow()));
+        replace(List.of(carrier, left, right), List.of(next, FixedSlot.join(left, right)));
+        return next;
+    }
+
+    boolean inlineTerminal(Port port) {
+        UUID id = owners.get(port);
+        return id != null && line(id).attachments().stream().filter(Attachment::inline)
+                .anyMatch(f -> f.interfaces().stream().anyMatch(end -> end.port().equals(port)));
     }
 
     /** Current record, or NoSuchElementException for an unknown ID. */
@@ -335,7 +394,7 @@ public final class LineNetwork {
         return Set.copyOf(supports.getOrDefault(anchor, Set.of()));
     }
 
-    /** Owner of an installed line end or tap. Device sockets have no line owner. */
+    /** Owner of an installed line end, tap or inline interface. Device sockets have no line owner. */
     public Optional<UUID> owner(Port port) {
         return Optional.ofNullable(owners.get(port));
     }
@@ -414,6 +473,8 @@ public final class LineNetwork {
 
     /** Unplugs an interface. A permanent splice between fixed inserts comes off with its carrier. */
     public boolean disconnect(Port port) {
+        if (inlineTerminal(port) || mate(port).filter(this::inlineTerminal).isPresent())
+            throw new IllegalStateException("Detach the complete fitting");
         if (owner(port).map(this::line).filter(Line::fixed).isPresent()
                 && mate(port).flatMap(this::owner).map(this::line).filter(Line::fixed).isPresent())
             throw new IllegalStateException("Fixed splice belongs to its carriers");
@@ -500,22 +561,21 @@ public final class LineNetwork {
                 for (var entry : members.getOrDefault(host, Map.of()).entrySet())
                     if (!removed.contains(entry.getKey()) && entry.getValue().stream().anyMatch(pass::overlaps))
                         throw new IllegalArgumentException("Slot occupied by " + entry.getKey());
+                for (var fitting : source.attachments())
+                    if (fitting.slot() == pass.slot() && Math.min(pass.from(), pass.to()) < fitting.to()
+                            && Math.max(pass.from(), pass.to()) > fitting.from())
+                        throw new IllegalArgumentException("Slot occupied by inline fitting");
                 var assigned = pending.computeIfAbsent(host, key -> new ArrayList<>());
                 if (assigned.stream().anyMatch(pass::overlaps)) throw new IllegalArgumentException("Overlapping slots");
                 assigned.add(pass);
             }
             LinePath path = reuse ? path(l.id()) : resolve(l.route(), staged, removed);
-            if (l.fixed()) {
-                Pass pass = (Pass) l.route().getFirst();
-                LinePath carrier = staged.getOrDefault(pass.carrier(), paths.get(pass.carrier()));
-                if (pass.from() != 0 || pass.to() != carrier.length() || !pass.offset().equals(Vec3.ZERO))
-                    throw new IllegalArgumentException("Fixed insert must span its carrier");
-            }
             for (var item : l.attachments())
                 if (item.distance() > path.length() + 1e-8) throw new IllegalArgumentException("Attachment outside path");
             staged.put(l.id(), path);
         }
 
+        var connected = validateFixed(additions, removed, staged);
         var disconnected = new ArrayList<Link>();
         var retained = new HashSet<UUID>();
         for (Line l : before) {
@@ -543,7 +603,41 @@ public final class LineNetwork {
             index.update(l.id(), path, l.radius(), true);
         }
         owners.putAll(newOwners);
-        publish(new Change(before, after, List.of(), disconnected));
+        for (Link joint : connected) {
+            links.put(joint.first(), joint);
+            links.put(joint.second(), joint);
+        }
+        publish(new Change(before, after, connected, disconnected));
+    }
+
+    private List<Link> validateFixed(Map<UUID, Line> additions, Set<UUID> removed, Map<UUID, LinePath> staged) {
+        var layouts = new HashMap<UUID, Map<Integer, List<Line>>>();
+        for (Line line : additions.values()) {
+            if (line.slots() > 0) layouts.computeIfAbsent(line.id(), k -> new HashMap<>());
+            if (line.fixed()) {
+                var pass = FixedSlot.interval(line);
+                layouts.computeIfAbsent(pass.carrier(), k -> new HashMap<>())
+                        .computeIfAbsent(pass.slot(), k -> new ArrayList<>()).add(line);
+            }
+        }
+        var connected = new ArrayList<Link>();
+        layouts.forEach((id, slots) -> {
+            Line carrier = additions.getOrDefault(id, lines.get(id));
+            for (var fitting : carrier.attachments())
+                if (fitting.inline()) slots.computeIfAbsent(fitting.slot(), k -> new ArrayList<>());
+            members.getOrDefault(id, Map.of()).forEach((child, passes) -> {
+                if (!removed.contains(child) && line(child).fixed())
+                    slots.computeIfAbsent(passes.getFirst().slot(), k -> new ArrayList<>()).add(line(child));
+            });
+            double length = staged.getOrDefault(id, paths.get(id)).length();
+            slots.forEach((slot, pieces) -> FixedSlot.validate(carrier, slot, length, pieces, joint -> {
+                if (joint.equals(links.get(joint.first()))) return;
+                if (links.containsKey(joint.first()) || links.containsKey(joint.second()))
+                    throw new IllegalStateException("Inline terminal already connected");
+                connected.add(joint);
+            }));
+        });
+        return connected;
     }
 
     private static List<Line> dependencyOrder(Map<UUID, Line> additions) {

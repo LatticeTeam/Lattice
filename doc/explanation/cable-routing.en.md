@@ -35,6 +35,20 @@ network.install(span, List.of(insert));
 
 Install the carrier and its fixed insert in one edit. A single slot has index 0. The carrier renders the enclosed interval when you call `enclosed()`. On the server, use `fixedInsert(span.id(), 0)` to read the conductor and `reshape` to update several spans and their inserts together. Remove the whole carrier to release the fixed insert and its joints.
 
+## Two-ended attachments
+
+Install a fitting on a fixed conductor. This example occupies the interval from 9 to 11 blocks in slot 0, centred 10 blocks from A. Leave room for a piece of wire on each side.
+
+```java
+var device = Line.Attachment.inline(deviceType, 0, 10, 2);
+var fitted = network.attach(span, device);
+var station = network.path(span.id()).project(contactPoint);
+var wire = network.fixedInsertAt(span.id(), 0, station);
+var restored = network.detach(fitted, device);
+```
+
+The carrier keeps its identity. The fitting owns the closed interval where the wire lookup returns empty. Its two interfaces mate with separate pieces in A-to-B order. The host defines transmission between them. Each edit publishes one change. Use the latest carrier and attachment snapshots after a reshape. Centres follow relative distance and fitting lengths stay constant. Register the carrier with `LineViews.registerInline` to receive `INLINE` marks while a device is installed. The line save format is version 3.
+
 ## Block trays and automatic pulling
 
 Blocks provide a line template per compartment using the NeoForge capability in `LineBlocks`. The host requests installation on placement or first use. Loaded sections with matching specifications and aligned openings form one line. A straight run needs only the two endpoint samples. Simple trays can supply templates from block state.

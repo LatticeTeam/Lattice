@@ -29,12 +29,19 @@ public final class LineViews {
     private LineViews() {}
 
     private static final Set<ResourceLocation> TYPES = ConcurrentHashMap.newKeySet();
+    private static final Set<ResourceLocation> INLINE = ConcurrentHashMap.newKeySet();
     private static final Set<ResourceLocation> FITTINGS = ConcurrentHashMap.newKeySet();
     private static final Map<ServerPlayer, Watch> WATCHES = new WeakHashMap<>();
 
     /** Opts a line type into geometry and visible text synchronization during common setup. */
     public static void register(ResourceLocation type) {
         TYPES.add(type);
+    }
+
+    /** Syncs local views of this carrier type only while it holds two-ended attachments.
+     * Register the carrier renderer separately on the client to draw the inline marks. */
+    public static void registerInline(ResourceLocation carrierType) {
+        INLINE.add(carrierType);
     }
 
     /** Opts a socket family into nearby panel rendering, including unoccupied receptacles. */
@@ -62,7 +69,7 @@ public final class LineViews {
     /** Rechecks local geometry on edits and section changes, sending only changed or removed lines. */
     @SubscribeEvent
     public static void tick(PlayerTickEvent.Post event) {
-        if ((TYPES.isEmpty() && FITTINGS.isEmpty()) || !(event.getEntity() instanceof ServerPlayer player) || player.tickCount % 5 != 0) return;
+        if ((TYPES.isEmpty() && INLINE.isEmpty() && FITTINGS.isEmpty()) || !(event.getEntity() instanceof ServerPlayer player) || player.tickCount % 5 != 0) return;
         var level = player.serverLevel();
         var dimension = level.dimension().location();
         var net = LineNetwork.get(level);
@@ -70,7 +77,8 @@ public final class LineViews {
         var previous = WATCHES.get(player);
         boolean reset = previous == null || !previous.dimension.equals(dimension);
         if (!reset && previous.section.equals(section) && previous.version == net.geometryVersion()) return;
-        var views = LineView.capture(net, Vec3.atCenterOf(section.center()), 56, TYPES::contains);
+        var views = LineView.captureLines(net, Vec3.atCenterOf(section.center()), 56, line ->
+                TYPES.contains(line.type()) || INLINE.contains(line.type()) && line.attachments().stream().anyMatch(Line.Attachment::inline));
         Map<UUID, List<LineView>> old = reset ? Map.of() : previous.parts;
         for (var id : old.keySet()) {
             if (!views.containsKey(id)) PacketDistributor.sendToPlayer(player, new Update(dimension, id, true, null));

@@ -13,7 +13,7 @@ import java.util.stream.Stream;
  * One installed physical line, or one hidden connection when the route is empty.
  * Radius and material distances use blocks. Slots are for other independently routed
  * lines. The consuming mod owns the material specification, internal construction and
- * namespaced data. The two ends and optional taps expose whole mating interfaces.
+ * namespaced data. Ends, taps and two-sided fittings expose whole mating interfaces.
  */
 public record Line(UUID id, long revision, ResourceLocation type, double radius, int slots, List<Section> route,
                    End a, End b, Label label, List<Attachment> attachments, Map<ResourceLocation, String> data,
@@ -85,25 +85,68 @@ public record Line(UUID id, long revision, ResourceLocation type, double radius,
         }
     }
 
-    /** A marker, support or optional branch interface fixed to a material distance from A. */
-    public record Attachment(ResourceLocation type, double distance, Label label, Optional<End> tap) {
+    /**
+     * A fitting centred at a material distance in blocks from A. A marker has no interfaces,
+     * a tap has one, and an inline fitting on a carrier has two, in increasing distance order.
+     * The slot is zero-based for inline fittings and -1 otherwise. Length is in blocks.
+     */
+    public record Attachment(ResourceLocation type, double distance, Label label, List<End> interfaces,
+                             int slot, double length) {
         /** Creates a plain mechanical fitting. */
         public Attachment(ResourceLocation type, double distance) {
             this(type, distance, Label.EMPTY, Optional.empty());
         }
 
-        /** Distance is checked against the resolved route at installation. */
+        /** Creates a marking or branch tap at a single point. */
+        public Attachment(ResourceLocation type, double distance, Label label, Optional<End> tap) {
+            this(type, distance, label, tap.stream().toList(), -1, 0);
+        }
+
+        /** Creates a series fitting for {@link LineNetwork#attach} with two fresh interfaces. */
+        public static Attachment inline(ResourceLocation type, int slot, double distance, double length) {
+            return new Attachment(type, distance, Label.EMPTY, List.of(End.bare(), End.bare()), slot, length);
+        }
+
+        /** Occupied intervals and end identities are checked against the carrier at installation. */
         public Attachment {
             Objects.requireNonNull(type);
             Objects.requireNonNull(label);
-            Objects.requireNonNull(tap);
+            interfaces = List.copyOf(interfaces);
             if (!(distance >= 0 && Double.isFinite(distance))) throw new IllegalArgumentException("Invalid distance");
+            if (interfaces.size() == 2) {
+                if (slot < 0 || !(length > 0 && Double.isFinite(length))
+                        || interfaces.getFirst().id().equals(interfaces.getLast().id()))
+                    throw new IllegalArgumentException("Expected a slot, positive length and two different ends");
+            } else if (interfaces.size() > 1 || slot != -1 || length != 0)
+                throw new IllegalArgumentException("Only a two-ended fitting occupies a slot");
+        }
+
+        /** Branch interface of a point fitting. */
+        public Optional<End> tap() {
+            return interfaces.size() == 1 ? Optional.of(interfaces.getFirst()) : Optional.empty();
+        }
+
+        /** True when two independent interfaces terminate the adjacent fixed lines. */
+        public boolean inline() { return interfaces.size() == 2; }
+
+        /** Start of the occupied interval in blocks from carrier A. */
+        public double from() { return distance - length / 2; }
+
+        /** End of the occupied interval in blocks from carrier A. */
+        public double to() { return distance + length / 2; }
+
+        Attachment at(double position) {
+            return new Attachment(type, position, label, interfaces, slot, length);
         }
     }
 
-    /** Both ends and all exposed taps. */
+    Stream<End> routeEnds() {
+        return Stream.concat(Stream.of(a, b), attachments.stream().flatMap(f -> f.tap().stream()));
+    }
+
+    /** Both outer ends and every interface owned by a fitting, including separate inline terminals. */
     public Stream<End> interfaces() {
-        return Stream.concat(Stream.of(a, b), attachments.stream().flatMap(f -> f.tap.stream()));
+        return Stream.concat(Stream.of(a, b), attachments.stream().flatMap(f -> f.interfaces().stream()));
     }
 
     /** Starts a new independent line with two loose ends. */

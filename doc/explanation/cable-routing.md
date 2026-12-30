@@ -35,6 +35,20 @@ network.install(span, List.of(insert));
 
 载体和固定线在同一次提交中安装。单槽载体的唯一槽位编号为 0。`enclosed()` 让载体负责槽内部分的外观。服务端用 `fixedInsert(span.id(), 0)` 查询导线，用 `reshape` 一次更新多跨曲线和导线。要拆除固定线，请拆除整跨载体，相关接头随之释放。
 
+## 双接口附件
+
+在固定导线上安装一只附件。示例占用槽位 0 中距 A 端 9 到 11 格的区间，中心位于第 10 格。两侧各需留出一段导线。
+
+```java
+var device = Line.Attachment.inline(deviceType, 0, 10, 2);
+var fitted = network.attach(span, device);
+var station = network.path(span.id()).project(contactPoint);
+var wire = network.fixedInsertAt(span.id(), 0, station);
+var restored = network.detach(fitted, device);
+```
+
+载体保持原有身份。附件占用闭区间，在这个区间内查询导线返回空。两个接口沿 A 到 B 的方向分别连接两侧导线，接口间的传输规则由使用方提供。每次安装或拆卸只发布一次变更。调整线形后按最新的载体和附件记录操作，附件中心按相对位置移动，自身长度保持不变。用 `LineViews.registerInline` 注册载体类型，可在安装附件期间接收 `INLINE` 标记。线路存档格式为第 3 版。
+
 ## 方块线槽和自动穿线
 
 方块通过 `LineBlocks` 的 NeoForge 能力按隔间提供线路模板。宿主在放置或首次使用时请求安装。连续、开口对齐且规格相同的已加载区段合并为一条线路。直线部分共用首尾两个采样点，普通线槽可以使用方块状态提供模板。

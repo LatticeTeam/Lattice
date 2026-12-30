@@ -65,6 +65,22 @@ public final class LinePath {
         return points.get(b - 1).lerp(points.get(b), (distance - offsets[b - 1]) / (offsets[b] - offsets[b - 1]));
     }
 
+    /** Nearest station in blocks on a visible path. Ties select the first edge from A. */
+    public double project(Vec3 point) {
+        if (points.isEmpty()) throw new IllegalStateException("Hidden line has no projection");
+        double nearest = Double.POSITIVE_INFINITY, station = 0;
+        for (int i = 1; i < points.size(); i++) {
+            Vec3 a = points.get(i - 1), axis = points.get(i).subtract(a);
+            double t = Math.clamp(point.subtract(a).dot(axis) / axis.lengthSqr(), 0, 1);
+            double squared = point.distanceToSqr(a.add(axis.scale(t)));
+            if (squared < nearest) {
+                nearest = squared;
+                station = offsets[i - 1] + t * (offsets[i] - offsets[i - 1]);
+            }
+        }
+        return station;
+    }
+
     /** Extracts a directed interval with all intermediate bends. */
     public List<Vec3> slice(double from, double to) {
         if (from == to) throw new IllegalArgumentException("Empty interval");
