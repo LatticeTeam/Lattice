@@ -1,9 +1,6 @@
 package cn.kycraft.lattice.create.client;
 
-import io.micronaut.context.annotation.Context;
-import jakarta.annotation.PostConstruct;
-import jakarta.inject.Inject;
-import jakarta.inject.Named;
+import cn.kycraft.lattice.content.line.client.LineRenderers;
 import cn.kycraft.lattice.create.CreateModBeans;
 import cn.kycraft.lattice.create.client.rendering.BogeyModelRenderer;
 import cn.kycraft.lattice.create.client.rendering.ContraptionBogeyTickers;
@@ -14,7 +11,12 @@ import cn.kycraft.lattice.create.client.weather.ContraptionSurfaceMistRenderer;
 import cn.kycraft.lattice.create.client.weather.ContraptionWeatherEffects;
 import cn.kycraft.lattice.create.client.weather.CreateWeatherOccluders;
 import cn.kycraft.lattice.inject.class_loader.BeanOnlyIn;
+import io.micronaut.context.annotation.Context;
+import jakarta.annotation.PostConstruct;
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 /** Registers listeners after the host has confirmed that the Create classes are available. */
 @Context
@@ -26,6 +28,8 @@ public final class CreateClientEvents {
 
     @PostConstruct
     void install() {
+        modBus.addListener((FMLClientSetupEvent event) ->
+                event.enqueueWork(() -> LineRenderers.registerBackend(new FlywheelLineBackend())));
         modBus.addListener(CreateWeatherOccluders::onRegisterRenderPipelines);
         modBus.addListener(ContraptionSurfaceMistRenderer::register);
         gameBus.addListener(CreateWeatherOccluders::onClientTick);

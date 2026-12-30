@@ -42,13 +42,21 @@ Development runs provide `/lattice_cable demo 18` for the 42 m cut and `/lattice
 
 ## Cabinet entries and cable management
 
-A block receives the cable type, approach face, local hit position and optional socket name through `LineEntry.CAPABILITY`. The cabinet returns a socket and local waypoints leading to it. Resolve the path in the direction of travel, install the line and connect the end to its socket. A host can designate one edge as a `LineEntry.Lane` to pass through a shared guide and slot.
+A block receives the cable type, plug family, approach face, local hit position and optional socket name through `LineEntry.CAPABILITY`. The cabinet returns a socket and local waypoints leading to it. Resolve the path in the direction of travel, install the line and connect the end to its socket. A host can designate one edge as a `LineEntry.Lane` to pass through a shared guide and slot.
+
+When installing a device, register each `LineSocket` with `LineNetwork.installSocket`. Supply the socket address, accepted fitting ID, world-space seating point and outward normal. Set the matching `Line.End.fitting` on each plug. The rack uses RJ45 for Ethernet and LC for fibre. The network checks the fitting when connecting. Unplugging keeps the fitting on the cable. Keep sockets registered across chunk unloads and call `removeSocket` when dismantling the device.
 
 The test cabinet has one vertical `Line` with 36 slots on each side. Each module has two banks of six sockets per side. Three stacked modules share the guides. Each strand leaves the guide at its socket height. The optional world-space offset on `Section.Pass` translates the whole interval in blocks. The offset survives reverse pulls, cuts and guide removal.
 
 ## Rendering lines and labels
 
-Opt public cable types into `LineViews.register` during common setup. During client setup, register the jacket and label renderers with `LineRenderers`. Extend `DefaultLineRenderer` for custom jackets, plugs and sleeves. Use `DefaultLabelRenderer` for crosshair selection. A nearby end or tag takes precedence over the cable name. The server shares local geometry and visible text while retaining custom fields and device socket identities.
+Opt public cable types into `LineViews.register` during common setup. During client setup, register the jacket and label renderers with `LineRenderers`. Extend `DefaultLineRenderer` for custom jackets and sleeves. Use `DefaultLabelRenderer` for crosshair selection. A nearby end or tag takes precedence over the cable name. The server shares local geometry and visible text while retaining custom fields and device socket identities.
+
+Opt socket families into `LineViews.registerSockets` and register a `DefaultInterfaceRenderer` for each matching ID with `LineRenderers.registerInterface`. Override `socket` and `plug` independently. Empty sockets remain visible. Connecting and disconnecting updates occupancy on the plug and panel.
+
+Straight cable runs merge before instancing. Cables and fittings share unit models. Each instance stores a local affine transform in 12 floats, plus tint and light. To import a NeoKuayue-style cache, pass column-major 4×4 matrices and one raw brightness value from 0 to 15 per instance to `Mesh.instances`.
+
+The client selects the available `LineRenderBackend` with the highest priority. The Create adapter submits to Flywheel when visualization is active in the current world (priority 100). With Flywheel off or core installed alone, the built-in OpenGL backend batches instances by section (priority 0). Switching releases the previous backend's instances and reuses the cached transforms.
 
 In the `contentTesting` client, open Functional Blocks in Creative mode to find racks, Ethernet reels, fibre reels and tags. The sample diameters are 6.8 mm for Ethernet and 3 mm for fibre at one metre per block.
 
