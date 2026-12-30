@@ -61,5 +61,6 @@ The client selects the available `LineRenderBackend` with the highest priority. 
 In the `contentTesting` client, open Functional Blocks in Creative mode to find racks, Ethernet reels, fibre reels and tags. The sample diameters are 6.8 mm for Ethernet and 3 mm for fibre at one metre per block.
 
 - Use the reel on each endpoint in sequence. Stacked rack modules use the cabinet guides. Sneak and use the reel in the air to cancel the first pick or, when idle, cycle through straight, suspended, ground, conduit and tray modes. For tray pulls, select the two openings.
-- Rename a tag at an anvil and use it on a cable. Sneak and use the tag to remove the nearest marker. Aim at a strand to read its label.
+- Rename a tag at an anvil. Use it on a plug or its flag to change just that end. Sneak and use the tag to remove the flag. Markers along the jacket can be added and removed independently.
+- Each labelled end has a double-sided flag behind the strain relief. It extends above a horizontal cable or to the side of a hanging plug. Read the number up close or aim at it to see the full text. The flag stays on the plug when disconnected.
 - The full installation test uses 21 racks across three rows, 72 sockets per rack and 756 inter-rack cables. Each rack connects to both neighbours. The first and last racks share a return path in dedicated slots along the U-shaped overhead tray.

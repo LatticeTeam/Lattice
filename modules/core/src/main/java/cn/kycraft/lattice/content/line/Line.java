@@ -56,6 +56,11 @@ public record Line(UUID id, long revision, ResourceLocation type, double radius,
             return new End(UUID.randomUUID(), Optional.empty(), Label.EMPTY);
         }
 
+        /** Replaces this end's label, retaining its plug and physical connection identity. */
+        public End labelled(Label text) {
+            return new End(id, fitting, text);
+        }
+
         /** Address used for whole-interface connections. */
         public Port port() {
             return new Port(id, "");

@@ -1,5 +1,7 @@
 package test.lattice.core.line;
 
+import cn.kycraft.lattice.content.line.EndFlag;
+import cn.kycraft.lattice.content.line.Label;
 import cn.kycraft.lattice.content.line.Line;
 import cn.kycraft.lattice.content.line.LineBlocks;
 import cn.kycraft.lattice.content.line.LineEntry;
@@ -284,6 +286,7 @@ public final class LineGameTest {
                 var seat = plug == cable.a() ? path.getFirst() : path.getLast();
                 helper.assertTrue(plug.fitting().equals(expected) && expected.orElseThrow().equals(panel.fitting()),
                         "Wrong plug in " + panel.port().name());
+                helper.assertTrue(plug.label().text().equals(panel.port().name()), "Flag has the wrong socket number");
                 helper.assertTrue(seat.distanceTo(panel.point()) < 1e-7, "Cable missed the socket");
             }
             helper.assertTrue(!a.owner().equals(b.owner()) && ports.add(a) && ports.add(b), "Reused socket");
@@ -291,6 +294,30 @@ public final class LineGameTest {
                     && net.line(pass.carrier()).type().equals(TestTrays.CHANNEL)), "Cable skipped the overhead tray");
         }
         helper.assertTrue(ports.size() == 1512, "Missing rack terminations");
+        var panel = middle.above();
+        var request = new LineEntry.Request(TestCables.COPPER, Optional.of(TestCables.RJ45), Direction.UP, Vec3.ZERO, "ETH3");
+        var seat = level.getCapability(LineEntry.CAPABILITY, panel, request).socket();
+        var plug = net.mate(seat).orElseThrow();
+        var before = net.line(net.owner(plug).orElseThrow());
+        var other = net.mate(before.a().port()).orElseThrow();
+        var measured = net.path(before.id()).length();
+        var loose = room.unplugSample();
+        var hanging = net.path(loose.id());
+        helper.assertTrue(net.mate(seat).isEmpty() && net.mate(plug).isEmpty()
+                && net.mate(loose.a().port()).orElseThrow().equals(other), "Wrong connection released");
+        helper.assertTrue(before.b().equals(loose.b()) && loose.b().label().text().equals("ETH3")
+                && Math.abs(measured - hanging.length()) < 1e-8, "Plug, flag or cable length changed");
+        helper.assertTrue(hanging.points().getLast().distanceTo(net.socket(seat).orElseThrow().point()) > .2,
+                "Unplugged connector stayed inside the panel");
+        var flag = EndFlag.at(hanging.points(), false, loose.radius());
+        var eye = flag.centre().add(flag.normal().scale(.16));
+        var stop = flag.centre().subtract(flag.normal().scale(.05));
+        CableTag.apply(net, eye, stop, new Label("SPARE"));
+        var renamed = net.line(loose.id());
+        helper.assertTrue(renamed.a().equals(loose.a()) && renamed.b().label().text().equals("SPARE")
+                && renamed.b().port().equals(plug) && renamed.attachments().isEmpty(), "Tab edited the wrong part");
+        CableTag.apply(net, eye, stop, Label.EMPTY);
+        helper.assertTrue(net.line(loose.id()).b().label().equals(Label.EMPTY), "Flag removal failed");
         var path = net.path(id);
         var line = net.line(id);
         helper.assertTrue(line.type().equals(TestCables.FIBRE) && line.radius() == .0015, "Wrong rack channel");

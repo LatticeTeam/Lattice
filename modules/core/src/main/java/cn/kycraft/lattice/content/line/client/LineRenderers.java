@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.content.line.client;
 
+import cn.kycraft.lattice.content.line.EndFlag;
+import cn.kycraft.lattice.content.line.Label;
 import cn.kycraft.lattice.content.line.LineView;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.Minecraft;
@@ -33,7 +35,8 @@ public final class LineRenderers {
     private LineRenderers() {}
 
     private record Style(DefaultLineRenderer cable, DefaultLabelRenderer label) {}
-    private record Part(LineView view, Style style, AABB bounds, LineInstanceCache batch) {}
+    private record Flag(EndFlag face, Label label) {}
+    private record Part(LineView view, Style style, AABB bounds, LineInstanceCache batch, List<Flag> flags) {}
     private static final Map<ResourceLocation, DefaultInterfaceRenderer> FITTINGS = new HashMap<>();
     private static final Map<Long, List<LineInstanceCache>> PANELS = new HashMap<>();
     private static final List<LineRenderBackend> BACKENDS = new ArrayList<>(List.of(new OpenGlLineBackend()));
@@ -97,10 +100,19 @@ public final class LineRenderers {
         var style = STYLES.get(view.type());
         if (style == null) return;
         var builder = new LineInstanceCache.Builder(view.points().getFirst(), pos -> LevelRenderer.getLightColor(level, pos));
-        style.cable.build(view, new DefaultLineRenderer.Mesh(builder));
+        var mesh = new DefaultLineRenderer.Mesh(builder);
+        style.cable.build(view, mesh);
+        var flags = new ArrayList<Flag>(2);
+        for (var mark : view.marks()) {
+            if (mark.label().text().isBlank()) continue;
+            if (mark.kind() != LineView.Kind.A && mark.kind() != LineView.Kind.B) continue;
+            var face = EndFlag.at(view.points(), mark.kind() == LineView.Kind.A, view.radius());
+            style.label.flag(face, view.radius(), style.cable.colour(view), mesh);
+            flags.add(new Flag(face, mark.label()));
+        }
         var batch = new LineInstanceCache(builder);
         if (batch.size() == 0) return;
-        PARTS.computeIfAbsent(id, key -> new ArrayList<>()).add(new Part(view, style, batch.bounds().inflate(.002), batch));
+        PARTS.computeIfAbsent(id, key -> new ArrayList<>()).add(new Part(view, style, batch.bounds().inflate(.002), batch, flags));
         if (active != null) active.add(batch);
     }
 
@@ -123,7 +135,7 @@ public final class LineRenderers {
         };
         for (var list : PARTS.values()) list.replaceAll(part -> {
             var batch = refresh(part.batch, sample, cursor);
-            return part.batch == batch ? part : new Part(part.view, part.style, part.bounds, batch);
+            return part.batch == batch ? part : new Part(part.view, part.style, part.bounds, batch, part.flags);
         });
         for (var list : PANELS.values()) list.replaceAll(batch -> refresh(batch, sample, cursor));
     }
@@ -167,6 +179,26 @@ public final class LineRenderers {
             PANELS.values().forEach(list -> list.forEach(active::add));
         }
         active.render(event);
+        printFlags(event);
+    }
+
+    private static void printFlags(RenderLevelStageEvent event) {
+        var mc = Minecraft.getInstance();
+        var eye = event.getCamera().getPosition();
+        var buffers = mc.renderBuffers().bufferSource();
+        // Omit unreadably small glyphs at a distance. The physical flags remain instanced.
+        double reach = Math.min(3, .0011 * mc.getWindow().getHeight() * event.getProjectionMatrix().m11());
+        boolean printed = false;
+        for (var pieces : PARTS.values()) for (var part : pieces) {
+            if (part.flags.isEmpty() || part.bounds.distanceToSqr(eye) > reach * reach) continue;
+            for (var flag : part.flags) {
+                if (eye.distanceToSqr(flag.face.centre()) > reach * reach
+                        || !event.getFrustum().isVisible(new AABB(flag.face.centre(), flag.face.centre()).inflate(.03))) continue;
+                part.style.label.print(flag.face, flag.label, eye, buffers);
+                printed = true;
+            }
+        }
+        if (printed) buffers.endBatch();
     }
 
     /** Tests the visible part of the crosshair ray and shows only the frontmost line's label. */
@@ -180,12 +212,22 @@ public final class LineRenderers {
         var stop = mc.level.clip(new ClipContext(eye, far, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
         Vec3 hit = stop.getLocation();
         Part chosen = null;
+        Label selectedFlag = null;
         for (var pieces : PARTS.values()) for (var piece : pieces) {
             if (!piece.bounds.contains(eye) && piece.bounds.clip(eye, hit).isEmpty()) continue;
             var pick = piece.view.pick(eye, hit, .001);
             if (pick.isPresent()) {
                 hit = pick.get();
                 chosen = piece;
+                selectedFlag = null;
+            }
+            for (var flag : piece.flags) {
+                var tab = flag.face.pick(eye, hit);
+                if (tab.isPresent()) {
+                    hit = tab.get();
+                    chosen = piece;
+                    selectedFlag = flag.label;
+                }
             }
             for (var mark : piece.view.marks()) {
                 var renderer = mark.fitting().map(FITTINGS::get).orElse(null);
@@ -194,12 +236,14 @@ public final class LineRenderers {
                 if (plug.isPresent()) {
                     hit = plug.get();
                     chosen = piece;
+                    selectedFlag = null;
                 }
             }
         }
         if (chosen != null) {
             var labels = chosen.style.label;
-            labels.render(event.getGuiGraphics(), labels.select(chosen.view, hit), chosen.style.cable.colour(chosen.view));
+            var label = selectedFlag == null ? labels.select(chosen.view, hit) : selectedFlag;
+            labels.render(event.getGuiGraphics(), label, chosen.style.cable.colour(chosen.view));
         }
     }
 }

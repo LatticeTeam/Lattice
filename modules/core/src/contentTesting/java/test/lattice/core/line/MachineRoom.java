@@ -19,7 +19,6 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import static net.minecraft.core.Direction.EAST;
 import static net.minecraft.core.Direction.NORTH;
@@ -75,6 +74,30 @@ final class MachineRoom {
             net.connect(patch.wire.b().port(), patch.b);
         }
         return patches.size();
+    }
+
+    // Release only the last run beyond the cabinet guide. Keep the measured length,
+    // the label on the loose plug and the opposite socket in the previous cabinet.
+    Line unplugSample() {
+        var socket = entry(origin.offset(9, 3, 3), TestCables.COPPER, 3).socket();
+        var end = net.mate(socket).orElseThrow();
+        var wire = net.line(net.owner(end).orElseThrow());
+        if (!wire.b().port().equals(end)) throw new IllegalStateException("Expected A05.3 incoming patch");
+        var route = new ArrayList<>(wire.route());
+        var tail = (Section.Run) route.removeLast();
+        var mount = tail.points().getFirst();
+        var bend = PatchRackBlock.bends(.052, List.of(mount, mount.add(0, -.026, 0),
+                mount.add(.065, -.068, .105), mount.add(.135, -.112, .16),
+                mount.add(.155, -.164, .172), mount.add(.16, -.286, .175)));
+        var shape = new ArrayList<Vec3>();
+        var curve = net.preview(List.of(new Section.Run(tail.shape(), bend)));
+        double scale = net.preview(List.of(tail)).length() / curve.length();
+        for (var point : bend) shape.add(mount.add(point.subtract(mount).scale(scale)));
+        route.add(new Section.Run(tail.shape(), shape));
+        var released = wire.edit(route, wire.attachments());
+        net.disconnect(end);
+        net.update(released);
+        return released;
     }
 
     private void set(int x, int y, int z, Block block) {
@@ -161,9 +184,7 @@ final class MachineRoom {
             var name = a.id + "." + (tier + 1) + "  /  " + b.id + "." + (tier + 1)
                     + (type.equals(TestCables.FIBRE) ? "  OS2 " : "  CAT 6A ") + port + (returning ? " R" : "");
             var text = new Label(name + String.format(java.util.Locale.ROOT, "  %.2f m", length));
-            var tags = List.of(new Line.Attachment(TestCables.TAG, .49, text, Optional.empty()),
-                    new Line.Attachment(TestCables.TAG, length - .49, text, Optional.empty()));
-            var cable = CableReel.prepare(type, route, new Label(name), head, tail, tags);
+            var cable = CableReel.prepare(type, route, text, head, tail, List.of());
             patches.add(new Patch(cable, head.socket(), tail.socket()));
         }
     }

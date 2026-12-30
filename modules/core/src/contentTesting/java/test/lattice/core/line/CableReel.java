@@ -64,8 +64,8 @@ final class CableReel extends Item {
     static Line prepare(ResourceLocation type, List<Section> route, Label label,
                         LineEntry a, LineEntry b, List<Line.Attachment> tags) {
         var line = Line.create(type, radius(type), route).labelled(label)
-                .withEnds(end(type, a == null ? Label.EMPTY : new Label(label.text() + " / " + a.socket().name())),
-                        end(type, b == null ? Label.EMPTY : new Label(label.text() + " / " + b.socket().name())));
+                .withEnds(end(type, a == null ? Label.EMPTY : new Label(a.socket().name())),
+                        end(type, b == null ? Label.EMPTY : new Label(b.socket().name())));
         return tags.isEmpty() ? line : line.edit(route, tags);
     }
 
