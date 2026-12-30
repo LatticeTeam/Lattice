@@ -24,8 +24,10 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToIntFunction;
 
@@ -42,7 +44,25 @@ public final class LineRenderers {
     private static final List<LineRenderBackend> BACKENDS = new ArrayList<>(List.of(new OpenGlLineBackend()));
     private static LineRenderBackend active;
     private static final Map<ResourceLocation, Style> STYLES = new HashMap<>();
+    private static final Set<ResourceLocation> MARK_TYPES = new HashSet<>();
+    private static final Map<UUID, List<LineView.Mark>> MARKS = new HashMap<>();
     private static final Map<UUID, List<Part>> PARTS = new HashMap<>();
+
+    /**
+     * Requests local fitting marks for a type drawn by an external carrier renderer. Call during
+     * client setup alongside the common LineViews registration. A cable mesh is optional.
+     */
+    public static void trackMarks(ResourceLocation type) {
+        MARK_TYPES.add(type);
+    }
+
+    /**
+     * Returns the immutable, world-space marks currently in view for this carrier on the client
+     * thread. The same list can be used as a cache key until a page changes or the view unloads.
+     */
+    public static List<LineView.Mark> marks(UUID id) {
+        return MARKS.getOrDefault(id, List.of());
+    }
 
     /** Registers a cable renderer and its automatic hover legend during client setup. */
     public static void register(ResourceLocation type, DefaultLineRenderer renderer, DefaultLabelRenderer label) {
@@ -93,10 +113,16 @@ public final class LineRenderers {
         var level = Minecraft.getInstance().level;
         if (level == null || !level.dimension().location().equals(dimension)) return;
         if (first) {
+            MARKS.remove(id);
             var old = PARTS.remove(id);
             if (active != null && old != null) old.forEach(part -> active.remove(part.batch));
         }
         if (view == null) return;
+        if (MARK_TYPES.contains(view.type()) && !view.marks().isEmpty()) {
+            var marks = new ArrayList<>(marks(id));
+            marks.addAll(view.marks());
+            MARKS.put(id, List.copyOf(marks));
+        }
         var style = STYLES.get(view.type());
         if (style == null) return;
         var builder = new LineInstanceCache.Builder(view.points().getFirst(), pos -> LevelRenderer.getLightColor(level, pos));
@@ -158,6 +184,7 @@ public final class LineRenderers {
         active = null;
         PANELS.clear();
         PARTS.clear();
+        MARKS.clear();
     }
 
     static LineRenderBackend select(ClientLevel level) {
