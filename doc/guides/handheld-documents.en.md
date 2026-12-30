@@ -31,3 +31,9 @@ Read values from the stack passed to your renderer so that individual stacks can
 Call `HandheldDocuments.inspect(stack)` from your client-side use action. It returns `true` when the page opens. Empty stacks and items without a bound page return `false`, allowing the normal action to continue. The screen takes a snapshot of the stack and calls the same renderer. Scroll to zoom around the pointer, drag with the left mouse button to pan and press Esc to close.
 
 Page registration shares item bindings with `SpecialRenderingRegistry`. For an item that already has a first-person renderer, integrate the drawing logic into that renderer. Use `ISpecialRenderingItem` to customize hand selection priority.
+
+This KuaYue ticket uses the same page coordinates and item data in both views. The held page uses ambient light and the inspection screen uses full brightness.
+
+| Two-handed view | Inspection screen |
+| --- | --- |
+| ![Holding the ticket in first person](images/handheld-documents/held.png) | ![Inspecting the same ticket](images/handheld-documents/inspected.png) |

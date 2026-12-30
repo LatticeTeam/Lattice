@@ -31,3 +31,9 @@ final class PageClient {
 在自己的客户端使用动作中调用 `HandheldDocuments.inspect(stack)`。成功打开时返回 `true`。空物品栈或未绑定页面的物品返回 `false`，可继续执行原有动作。界面复制打开时的物品栈，使用同一个渲染器。滚轮以光标为中心缩放，按住左键拖动，Esc 关闭。
 
 注册页面与 `SpecialRenderingRegistry` 共用物品绑定。若物品已绑定第一人称渲染器，请在原有渲染器中整合绘制逻辑。`ISpecialRenderingItem` 仍可用于指定双手显示的优先级。
+
+下图来自跨越的路票物品。两种视图共用页面坐标和物品数据，手持时使用环境光，查阅时使用全亮光照。
+
+| 双手展示 | 查阅界面 |
+| --- | --- |
+| ![第一人称手持路票](images/handheld-documents/held.png) | ![查阅同一张路票](images/handheld-documents/inspected.png) |
