@@ -7,6 +7,7 @@ import cn.kycraft.lattice.content.line.LineEntry;
 import cn.kycraft.lattice.content.line.LineNetwork;
 import cn.kycraft.lattice.content.line.LinePull;
 import cn.kycraft.lattice.content.line.LineRouting;
+import cn.kycraft.lattice.content.line.LineSocket;
 import cn.kycraft.lattice.content.line.Section;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 final class CableReel extends Item {
@@ -49,16 +51,21 @@ final class CableReel extends Item {
         return type.equals(TestCables.COPPER) ? .0034 : .0015;
     }
 
-    private static Line.End end(Label text) {
-        var bare = Line.End.bare();
-        return new Line.End(bare.id(), Optional.empty(), text);
+    static Optional<ResourceLocation> fitting(ResourceLocation type) {
+        if (type.equals(TestCables.COPPER)) return Optional.of(TestCables.RJ45);
+        if (type.equals(TestCables.FIBRE)) return Optional.of(TestCables.LC);
+        return Optional.empty();
+    }
+
+    private static Line.End end(ResourceLocation type, Label text) {
+        return new Line.End(UUID.randomUUID(), fitting(type), text);
     }
 
     static Line prepare(ResourceLocation type, List<Section> route, Label label,
                         LineEntry a, LineEntry b, List<Line.Attachment> tags) {
         var line = Line.create(type, radius(type), route).labelled(label)
-                .withEnds(end(a == null ? Label.EMPTY : new Label(label.text() + " / " + a.socket().name())),
-                        end(b == null ? Label.EMPTY : new Label(label.text() + " / " + b.socket().name())));
+                .withEnds(end(type, a == null ? Label.EMPTY : new Label(label.text() + " / " + a.socket().name())),
+                        end(type, b == null ? Label.EMPTY : new Label(label.text() + " / " + b.socket().name())));
         return tags.isEmpty() ? line : line.edit(route, tags);
     }
 
@@ -67,6 +74,10 @@ final class CableReel extends Item {
         if ((a != null && net.mate(a.socket()).isPresent()) || (b != null && net.mate(b.socket()).isPresent())
                 || (a != null && b != null && a.socket().equals(b.socket())))
             throw new IllegalArgumentException("Socket occupied");
+        for (var entry : new LineEntry[]{a, b}) {
+            if (entry != null && !net.socket(entry.socket()).map(LineSocket::fitting).equals(fitting(type)))
+                throw new IllegalArgumentException("Wrong plug for " + entry.socket().name());
+        }
         var line = prepare(type, route, label, a, b, tags);
         net.install(line);
         if (a != null) net.connect(line.a().port(), a.socket());
@@ -96,10 +107,12 @@ final class CableReel extends Item {
             var pos = context.getClickedPos().immutable();
             var hit = context.getClickLocation();
             var mode = modes.getOrDefault(player, Mode.STRAIGHT);
-            var request = new LineEntry.Request(type, context.getClickedFace(), hit.subtract(Vec3.atLowerCornerOf(pos)), "");
+            var request = new LineEntry.Request(type, fitting(type), context.getClickedFace(),
+                    hit.subtract(Vec3.atLowerCornerOf(pos)), "");
             var entry = server.getCapability(LineEntry.CAPABILITY, pos, request);
             if (server.getBlockState(pos).is(TestCables.RACK.getEntry()) && entry == null)
-                throw new IllegalArgumentException("Select the front or top of the rack");
+                throw new IllegalArgumentException("Select a matching "
+                        + (type.equals(TestCables.COPPER) ? "RJ45" : "LC") + " socket or the rack guide");
             var point = entry == null ? hit.relative(request.face(), radius(type) + .001) : entry.entrance(pos);
             var pick = new Pick(pos, point, request, entry);
             var start = starts.get(player);
@@ -140,9 +153,9 @@ final class CableReel extends Item {
                 && level.getBlockState(b.pos).is(TestCables.RACK.getEntry())) {
             var side = a.pos.getY() < b.pos.getY() ? Direction.UP : Direction.DOWN;
             var head = PatchRackBlock.entry(a.pos, level.getBlockState(a.pos),
-                    new LineEntry.Request(type, side, Vec3.ZERO, a.entry.socket().name()));
+                    new LineEntry.Request(type, fitting(type), side, Vec3.ZERO, a.entry.socket().name()));
             var tail = PatchRackBlock.entry(b.pos, level.getBlockState(b.pos),
-                    new LineEntry.Request(type, side.getOpposite(), Vec3.ZERO, b.entry.socket().name()));
+                    new LineEntry.Request(type, fitting(type), side.getOpposite(), Vec3.ZERO, b.entry.socket().name()));
             return PatchRackBlock.patch(net, a.pos, head, b.pos, tail);
         }
         var route = new ArrayList<Section>();

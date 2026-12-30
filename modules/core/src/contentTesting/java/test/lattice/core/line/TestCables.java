@@ -22,6 +22,8 @@ import test.lattice.core.CoreTestApplication;
 public class TestCables {
     static final ResourceLocation COPPER = ResourceLocation.parse("lattice:test_ethernet");
     static final ResourceLocation FIBRE = ResourceLocation.parse("lattice:test_fibre");
+    static final ResourceLocation RJ45 = ResourceLocation.parse("lattice:rj45");
+    static final ResourceLocation LC = ResourceLocation.parse("lattice:lc");
     static final ResourceLocation TAG = ResourceLocation.parse("lattice:test_cable_label");
     static final BlockReg<PatchRackBlock> RACK = BlockReg.of("test_patch_rack", PatchRackBlock::new)
             .withDefaultBlockItem("test_patch_rack").setParent(CoreTestApplication.registry);
@@ -37,6 +39,8 @@ public class TestCables {
     public static void setup(FMLCommonSetupEvent event) {
         LineViews.register(COPPER);
         LineViews.register(FIBRE);
+        LineViews.registerSockets(RJ45);
+        LineViews.registerSockets(LC);
     }
 
     /** Delegates all internal wiring decisions to the cabinet. */

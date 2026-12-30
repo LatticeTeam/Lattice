@@ -1,10 +1,12 @@
 package cn.kycraft.lattice.content.line.client;
 
 import cn.kycraft.lattice.content.line.LineView;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
@@ -12,16 +14,18 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
-import org.joml.Matrix4f;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 /** Client-thread registry and local mesh cache for types opted into server synchronization. */
 @EventBusSubscriber(modid = "lattice", value = Dist.CLIENT)
@@ -29,7 +33,11 @@ public final class LineRenderers {
     private LineRenderers() {}
 
     private record Style(DefaultLineRenderer cable, DefaultLabelRenderer label) {}
-    private record Part(LineView view, Style style, AABB bounds, List<DefaultLineRenderer.Quad> quads) {}
+    private record Part(LineView view, Style style, AABB bounds, LineInstanceCache batch) {}
+    private static final Map<ResourceLocation, DefaultInterfaceRenderer> FITTINGS = new HashMap<>();
+    private static final Map<Long, List<LineInstanceCache>> PANELS = new HashMap<>();
+    private static final List<LineRenderBackend> BACKENDS = new ArrayList<>(List.of(new OpenGlLineBackend()));
+    private static LineRenderBackend active;
     private static final Map<ResourceLocation, Style> STYLES = new HashMap<>();
     private static final Map<UUID, List<Part>> PARTS = new HashMap<>();
 
@@ -39,79 +47,126 @@ public final class LineRenderers {
             throw new IllegalArgumentException("Duplicate line renderer: " + type);
     }
 
+    /** Registers a socket and plug renderer for one mechanical family during client setup. */
+    public static void registerInterface(ResourceLocation type, DefaultInterfaceRenderer renderer) {
+        if (FITTINGS.putIfAbsent(type, renderer) != null)
+            throw new IllegalArgumentException("Duplicate interface renderer: " + type);
+    }
+
+    /** Registers a client backend in descending priority order. Earlier registrations win ties. */
+    public static void registerBackend(LineRenderBackend backend) {
+        BACKENDS.add(backend);
+        BACKENDS.sort(Comparator.comparingInt(LineRenderBackend::priority).reversed());
+    }
+
+    static void fitting(LineView.Mark mark, DefaultLineRenderer.Mesh mesh) {
+        var renderer = mark.fitting().map(FITTINGS::get).orElse(null);
+        if (renderer == null) return;
+        if (mark.kind() == LineView.Kind.SOCKET) renderer.socket(mark, mesh);
+        else renderer.plug(mark, mesh);
+    }
+
+    /** Replaces or appends one section's visible device receptacles on the client thread. */
+    public static void sockets(ResourceLocation dimension, long section, boolean first, List<LineView.Mark> marks) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || !level.dimension().location().equals(dimension)) return;
+        if (first) {
+            var old = PANELS.remove(section);
+            if (active != null && old != null) old.forEach(active::remove);
+        }
+        if (marks.isEmpty()) return;
+        var origin = Vec3.atLowerCornerOf(SectionPos.of(section).origin());
+        var builder = new LineInstanceCache.Builder(origin, pos -> LevelRenderer.getLightColor(level, pos));
+        var mesh = new DefaultLineRenderer.Mesh(builder);
+        marks.forEach(mark -> fitting(mark, mesh));
+        var batch = new LineInstanceCache(builder);
+        if (batch.size() == 0) return;
+        PANELS.computeIfAbsent(section, key -> new ArrayList<>()).add(batch);
+        if (active != null) active.add(batch);
+    }
+
     /** Applies one ordered server page. A null view removes the cached line. Called on the client thread. */
     public static void accept(ResourceLocation dimension, UUID id, boolean first, LineView view) {
         var level = Minecraft.getInstance().level;
         if (level == null || !level.dimension().location().equals(dimension)) return;
-        if (first) PARTS.remove(id);
+        if (first) {
+            var old = PARTS.remove(id);
+            if (active != null && old != null) old.forEach(part -> active.remove(part.batch));
+        }
         if (view == null) return;
         var style = STYLES.get(view.type());
         if (style == null) return;
-        var quads = new ArrayList<DefaultLineRenderer.Quad>();
-        style.cable.build(view, new DefaultLineRenderer.Mesh(quads));
-        var bounds = new AABB(view.points().getFirst(), view.points().getFirst());
-        for (var point : view.points()) bounds = bounds.minmax(new AABB(point, point));
-        PARTS.computeIfAbsent(id, key -> new ArrayList<>())
-                .add(new Part(view, style, bounds.inflate(view.radius() * 2 + .05), quads));
+        var builder = new LineInstanceCache.Builder(view.points().getFirst(), pos -> LevelRenderer.getLightColor(level, pos));
+        style.cable.build(view, new DefaultLineRenderer.Mesh(builder));
+        var batch = new LineInstanceCache(builder);
+        if (batch.size() == 0) return;
+        PARTS.computeIfAbsent(id, key -> new ArrayList<>()).add(new Part(view, style, batch.bounds().inflate(.002), batch));
+        if (active != null) active.add(batch);
     }
 
-    /** Releases every mesh when its client world closes. */
+    /** Refreshes late chunk light and lamp changes once per second, sampling each occupied block once. */
+    @SubscribeEvent
+    public static void refreshLight(ClientTickEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        if (active == null || mc.level == null || mc.player == null || mc.player.tickCount % 20 != 0 || mc.isPaused()) return;
+        var levels = new Long2IntOpenHashMap();
+        levels.defaultReturnValue(-1);
+        var cursor = new BlockPos.MutableBlockPos();
+        ToIntFunction<BlockPos> sample = pos -> {
+            long key = pos.asLong();
+            int light = levels.get(key);
+            if (light < 0) {
+                light = LevelRenderer.getLightColor(mc.level, pos);
+                levels.put(key, light);
+            }
+            return light;
+        };
+        for (var list : PARTS.values()) list.replaceAll(part -> {
+            var batch = refresh(part.batch, sample, cursor);
+            return part.batch == batch ? part : new Part(part.view, part.style, part.bounds, batch);
+        });
+        for (var list : PANELS.values()) list.replaceAll(batch -> refresh(batch, sample, cursor));
+    }
+
+    private static LineInstanceCache refresh(LineInstanceCache batch, ToIntFunction<BlockPos> sample,
+                                             BlockPos.MutableBlockPos cursor) {
+        var updated = batch.relight(sample, cursor);
+        if (batch != updated) {
+            active.remove(batch);
+            active.add(updated);
+        }
+        return updated;
+    }
+
+    /** Releases retained meshes and the selected backend when the client world closes. */
     @SubscribeEvent
     public static void unload(LevelEvent.Unload event) {
-        if (event.getLevel() instanceof ClientLevel) PARTS.clear();
+        if (!(event.getLevel() instanceof ClientLevel)) return;
+        if (active != null) active.clear();
+        active = null;
+        PANELS.clear();
+        PARTS.clear();
     }
 
-    /** Batches visible sleeves and jackets in one depth-tested pass. */
+    static LineRenderBackend select(ClientLevel level) {
+        for (var backend : BACKENDS) if (backend.available(level)) return backend;
+        throw new IllegalStateException("Missing built-in line backend");
+    }
+
+    /** Rechecks engine availability across renderer reloads and transfers ownership exactly once. */
     @SubscribeEvent
     public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || PARTS.isEmpty()) return;
-        var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
-        var layer = RenderType.debugQuads();
-        var target = buffers.getBuffer(layer);
-        var eye = event.getCamera().getPosition();
-        var pose = event.getPoseStack().last().pose();
-        var look = new Vec3(event.getCamera().getLookVector());
-        double angle = 2d / (Minecraft.getInstance().getWindow().getHeight() * event.getProjectionMatrix().m11());
-        for (var pieces : PARTS.values()) for (var piece : pieces) {
-            if (!event.getFrustum().isVisible(piece.bounds)) continue;
-            if (piece.bounds.distanceToSqr(eye) * angle * angle > 4 * piece.view.radius() * piece.view.radius()) {
-                thinSpan(target, pose, eye, look, angle, piece);
-                continue;
-            }
-            for (var q : piece.quads) {
-                vertex(target, pose, eye, q.a(), q.colour());
-                vertex(target, pose, eye, q.b(), q.colour());
-                vertex(target, pose, eye, q.c(), q.colour());
-                vertex(target, pose, eye, q.d(), q.colour());
-            }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) return;
+        var level = Minecraft.getInstance().level;
+        if (level == null || active == null && PARTS.isEmpty() && PANELS.isEmpty()) return;
+        var selected = select(level);
+        if (active != selected) {
+            if (active != null) active.clear();
+            active = selected;
+            PARTS.values().forEach(list -> list.forEach(part -> active.add(part.batch)));
+            PANELS.values().forEach(list -> list.forEach(active::add));
         }
-        buffers.endBatch(layer);
-    }
-
-    // A tube narrower than a pixel would flicker as the camera moves. Conserve its
-    // apparent area with a camera-facing strip and proportional opacity at each end.
-    private static void thinSpan(VertexConsumer sink, Matrix4f pose, Vec3 eye, Vec3 look, double angle, Part part) {
-        var points = part.view.points();
-        double diameter = part.view.radius() * 2;
-        int rgb = part.style.cable.colour(part.view) & 0xffffff;
-        for (int i = 1; i < points.size(); i++) {
-            Vec3 a = points.get(i - 1), b = points.get(i);
-            Vec3 normal = b.subtract(a).cross(eye.subtract(a)).normalize();
-            double wa = Math.max(diameter, angle * a.subtract(eye).dot(look));
-            double wb = Math.max(diameter, angle * b.subtract(eye).dot(look));
-            if (wa <= 0 || wb <= 0) continue;
-            int ca = rgb | ((int) (255 * diameter / wa) << 24);
-            int cb = rgb | ((int) (255 * diameter / wb) << 24);
-            vertex(sink, pose, eye, a.add(normal.scale(wa * .5)), ca);
-            vertex(sink, pose, eye, b.add(normal.scale(wb * .5)), cb);
-            vertex(sink, pose, eye, b.add(normal.scale(-wb * .5)), cb);
-            vertex(sink, pose, eye, a.add(normal.scale(-wa * .5)), ca);
-        }
-    }
-
-    private static void vertex(VertexConsumer sink, Matrix4f matrix, Vec3 eye, Vec3 point, int colour) {
-        sink.addVertex(matrix, (float) (point.x - eye.x), (float) (point.y - eye.y), (float) (point.z - eye.z))
-                .setColor(colour);
+        active.render(event);
     }
 
     /** Tests the visible part of the crosshair ray and shows only the frontmost line's label. */
@@ -128,9 +183,19 @@ public final class LineRenderers {
         for (var pieces : PARTS.values()) for (var piece : pieces) {
             if (!piece.bounds.contains(eye) && piece.bounds.clip(eye, hit).isEmpty()) continue;
             var pick = piece.view.pick(eye, hit, .001);
-            if (pick.isEmpty()) continue;
-            hit = pick.get();
-            chosen = piece;
+            if (pick.isPresent()) {
+                hit = pick.get();
+                chosen = piece;
+            }
+            for (var mark : piece.view.marks()) {
+                var renderer = mark.fitting().map(FITTINGS::get).orElse(null);
+                if (renderer == null) continue;
+                var plug = renderer.pick(mark, eye, hit);
+                if (plug.isPresent()) {
+                    hit = plug.get();
+                    chosen = piece;
+                }
+            }
         }
         if (chosen != null) {
             var labels = chosen.style.label;

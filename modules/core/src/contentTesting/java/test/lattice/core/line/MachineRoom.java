@@ -186,7 +186,7 @@ final class MachineRoom {
     }
 
     private LineEntry entry(BlockPos pos, ResourceLocation type, int index) {
-        var request = new LineEntry.Request(type, UP, Vec3.ZERO, (type.equals(TestCables.FIBRE) ? "LC" : "ETH") + index);
+        var request = new LineEntry.Request(type, CableReel.fitting(type), UP, Vec3.ZERO, (type.equals(TestCables.FIBRE) ? "LC" : "ETH") + index);
         return java.util.Objects.requireNonNull(level.getCapability(LineEntry.CAPABILITY, pos, request));
     }
 }

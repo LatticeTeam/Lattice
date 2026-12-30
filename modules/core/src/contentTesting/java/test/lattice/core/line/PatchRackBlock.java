@@ -4,6 +4,7 @@ import cn.kycraft.lattice.content.line.Line;
 import cn.kycraft.lattice.content.line.LineBlocks;
 import cn.kycraft.lattice.content.line.LineEntry;
 import cn.kycraft.lattice.content.line.LineNetwork;
+import cn.kycraft.lattice.content.line.LineSocket;
 import cn.kycraft.lattice.content.line.Section;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -87,12 +88,26 @@ final class PatchRackBlock extends Block {
         if (level instanceof ServerLevel server && !previous.is(this)) {
             LineBlocks.install(server, pos, LEFT);
             LineBlocks.install(server, pos, RIGHT);
+            var net = LineNetwork.get(server);
+            for (int slot = 0; slot < 2 * PORTS; slot++) {
+                net.installSocket(panel(pos, state, false, slot));
+                net.installSocket(panel(pos, state, true, slot));
+            }
         }
     }
 
+    private static LineSocket panel(BlockPos pos, BlockState state, boolean fibre, int slot) {
+        var front = state.getValue(HORIZONTAL_FACING);
+        double x = .215 + slot % PORTS * .046;
+        double y = (slot >= PORTS ? 11 : 6) / 16d;
+        var point = Vec3.atLowerCornerOf(pos).add(local(front, fibre ? 1 - x : x, y, .6375));
+        return new LineSocket(socket(pos, (fibre ? "LC" : "ETH") + (slot + 1)),
+                fibre ? TestCables.LC : TestCables.RJ45, point, Vec3.atLowerCornerOf(front.getNormal()));
+    }
+
     static LineEntry entry(BlockPos pos, BlockState state, LineEntry.Request request) {
-        boolean fibre = TestCables.FIBRE.equals(request.cable());
-        if (!fibre && !TestCables.COPPER.equals(request.cable())) return null;
+        boolean fibre = request.fitting().equals(Optional.of(TestCables.LC));
+        if (!fibre && !request.fitting().equals(Optional.of(TestCables.RJ45))) return null;
         var front = state.getValue(HORIZONTAL_FACING);
         if (request.face() != front && !request.face().getAxis().isVertical()) return null;
         String family = fibre ? "LC" : "ETH";
@@ -100,6 +115,7 @@ final class PatchRackBlock extends Block {
         if (request.socket().isEmpty()) {
             var horizontal = front.getCounterClockWise();
             double x = .5 + request.hit().subtract(.5, 0, .5).dot(Vec3.atLowerCornerOf(horizontal.getNormal()));
+            if (request.face() == front && (x > .5) != fibre) return null;
             int col = (int) Math.round(((fibre ? 1 - x : x) - .215) / .046);
             slot = Math.clamp(col, 0, PORTS - 1) + (request.hit().y > .55 ? PORTS : 0);
         } else {
@@ -107,18 +123,15 @@ final class PatchRackBlock extends Block {
                 if (request.socket().equals(family + (i + 1))) slot = i;
             if (slot < 0) return null;
         }
-        boolean upper = slot >= PORTS;
+        var target = panel(pos, state, fibre, slot);
+        Vec3 terminal = target.point().subtract(Vec3.atLowerCornerOf(pos));
+        double y = terminal.y;
         int col = slot % PORTS;
-        double y = (upper ? 11 : 6) / 16d;
-        double terminal = .215 + col * .046;
         // Two banks per module. Stacked modules keep distinct lanes in the same guide.
         int laneIndex = Math.floorMod(pos.getY(), 3) * PORTS * 2 + slot;
         double pitch = fibre ? .005 : .009;
         double corner = .125 + (laneIndex / PORTS - 2.5) * pitch;
-        if (fibre) {
-            corner = 1 - corner;
-            terminal = 1 - terminal;
-        }
+        if (fibre) corner = 1 - corner;
         double depth = .875 + (col - 2.5) * pitch;
         boolean face = request.face() == front;
         double entrance = face ? y + .15 : request.face() == Direction.UP ? 1 : 0;
@@ -126,9 +139,9 @@ final class PatchRackBlock extends Block {
         if (face) path.add(local(front, corner, entrance, 1));
         var lead = local(front, corner, entrance, depth);
         path.addAll(bends(.045, List.of(lead, local(front, corner, y, depth),
-                local(front, terminal, y, depth), local(front, terminal, y, .6375))));
+                terminal.relative(front, depth - .6375), terminal)));
         var lane = new LineEntry.Lane(face ? 1 : 0, fibre ? RIGHT : LEFT, laneIndex);
-        return new LineEntry(socket(pos, family + (slot + 1)), path, Optional.of(lane));
+        return new LineEntry(target.port(), path, Optional.of(lane));
     }
 
     // Two sockets on a common vertical rack use the rack's own side channel.
@@ -169,8 +182,8 @@ final class PatchRackBlock extends Block {
         if (!next.is(this) && level instanceof ServerLevel server) {
             var network = LineNetwork.get(server);
             for (int i = 1; i <= 2 * PORTS; i++) {
-                network.disconnect(socket(pos, "ETH" + i));
-                network.disconnect(socket(pos, "LC" + i));
+                network.removeSocket(socket(pos, "ETH" + i));
+                network.removeSocket(socket(pos, "LC" + i));
             }
             LineBlocks.remove(server, pos, LEFT);
             LineBlocks.remove(server, pos, RIGHT);

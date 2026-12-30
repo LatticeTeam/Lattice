@@ -2,6 +2,7 @@ package test.lattice.core.line;
 
 import cn.kycraft.lattice.content.line.Line;
 import cn.kycraft.lattice.content.line.LineBlocks;
+import cn.kycraft.lattice.content.line.LineEntry;
 import cn.kycraft.lattice.content.line.LineNetwork;
 import cn.kycraft.lattice.content.line.LinePull;
 import cn.kycraft.lattice.content.line.LineRouting;
@@ -30,6 +31,7 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
 import java.util.List;
+import java.util.Optional;
 
 /** Exercises actual block collision shapes and unloaded endpoint chunks in the test world. */
 @EventBusSubscriber(modid = "lattice")
@@ -275,6 +277,15 @@ public final class LineGameTest {
             if (point.x < 0 || point.x >= 19 || point.z < 0 || point.z >= 17 || point.y < 0 || point.y >= 9) continue;
             var a = net.mate(cable.a().port()).orElseThrow();
             var b = net.mate(cable.b().port()).orElseThrow();
+            var expected = CableReel.fitting(cable.type());
+            for (var plug : List.of(cable.a(), cable.b())) {
+                var panel = net.socket(net.mate(plug.port()).orElseThrow()).orElseThrow();
+                var path = net.path(cable.id()).points();
+                var seat = plug == cable.a() ? path.getFirst() : path.getLast();
+                helper.assertTrue(plug.fitting().equals(expected) && expected.orElseThrow().equals(panel.fitting()),
+                        "Wrong plug in " + panel.port().name());
+                helper.assertTrue(seat.distanceTo(panel.point()) < 1e-7, "Cable missed the socket");
+            }
             helper.assertTrue(!a.owner().equals(b.owner()) && ports.add(a) && ports.add(b), "Reused socket");
             helper.assertTrue(cable.route().stream().anyMatch(section -> section instanceof Section.Pass pass
                     && net.line(pass.carrier()).type().equals(TestTrays.CHANNEL)), "Cable skipped the overhead tray");
@@ -314,6 +325,10 @@ public final class LineGameTest {
             helper.assertTrue(player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit))
                     .consumesAction(), "Reel failed to accept a patch socket");
         }
+        var wrong = new LineEntry.Request(TestCables.COPPER,
+                Optional.of(TestCables.LC), Direction.SOUTH, Vec3.ZERO, "ETH1");
+        helper.assertTrue(level.getCapability(LineEntry.CAPABILITY, low, wrong) == null,
+                "An LC plug entered ETH1");
         var carrier = LineBlocks.find(net, low, PatchRackBlock.LEFT).orElseThrow();
         var id = net.members(carrier.id()).keySet().iterator().next();
         var line = net.line(id);

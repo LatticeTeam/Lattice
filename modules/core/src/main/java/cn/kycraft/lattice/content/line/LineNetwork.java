@@ -31,6 +31,8 @@ public final class LineNetwork {
     private final Map<Section.Anchor, Set<UUID>> supports = new HashMap<>();
     private final Map<Port, UUID> owners = new HashMap<>();
     private final Map<Port, Link> links = new HashMap<>();
+    private final Map<Port, LineSocket> sockets = new HashMap<>();
+    private final Map<Long, Set<LineSocket>> socketSections = new HashMap<>();
     private final LineIndex index = new LineIndex();
     private final List<Consumer<Change>> listeners = new ArrayList<>();
     private final Runnable dirty;
@@ -67,7 +69,7 @@ public final class LineNetwork {
     /** A closed contact interval in normalized sweep time, from zero to one. */
     public record Contact(UUID line, double enter, double leave) {}
 
-    /** A mechanical joint between two whole interfaces. The host determines pin use and compatibility. */
+    /** A mechanical joint between two whole interfaces. The host determines pin use. */
     public record Link(Port first, Port second) {
         /** Each joint has two distinct endpoints and at least one belongs to a line. */
         public Link {
@@ -263,6 +265,48 @@ public final class LineNetwork {
         return Optional.ofNullable(owners.get(port));
     }
 
+    /** Installs a physical socket until its host removes it. Registered sockets require matching plugs. */
+    public void installSocket(LineSocket socket) {
+        Port port = socket.port();
+        if (links.containsKey(port) || sockets.putIfAbsent(port, socket) != null)
+            throw new IllegalStateException("Socket in use " + port);
+        socketSections.computeIfAbsent(socket.section(), k -> new HashSet<>()).add(socket);
+        geometryVersion++;
+        dirty.run();
+    }
+
+    /** Returns a device socket even while its host chunk is unloaded. */
+    public Optional<LineSocket> socket(Port port) {
+        return Optional.ofNullable(sockets.get(port));
+    }
+
+    /** Removes the physical receptacle and releases its plug, leaving the cable in place. */
+    public void removeSocket(Port port) {
+        var socket = sockets.remove(port);
+        if (socket == null) return;
+        var section = socketSections.get(socket.section());
+        section.remove(socket);
+        if (section.isEmpty()) socketSections.remove(socket.section());
+        if (!disconnect(port)) {
+            geometryVersion++;
+            dirty.run();
+        }
+    }
+
+    List<LineSocket> sockets() {
+        return List.copyOf(sockets.values());
+    }
+
+    Set<LineSocket> sockets(long section) {
+        return socketSections.getOrDefault(section, Set.of());
+    }
+
+    private void checkSocket(Line.End plug, Port port) {
+        var socket = sockets.get(port);
+        if (socket != null && !plug.fitting().equals(Optional.of(socket.fitting())))
+            throw new IllegalArgumentException("Expected " + socket.fitting() + " at " + port);
+    }
+
     /** Returns only the immediate physical mate. Transmission across the line belongs to the host. */
     public Optional<Port> mate(Port port) {
         Link link = links.get(port);
@@ -275,12 +319,18 @@ public final class LineNetwork {
         return links.values().stream().distinct().toList();
     }
 
-    /** Joins two available interfaces after the host has checked mechanical compatibility. */
+    /** Joins two free interfaces. A registered socket accepts its exact fitting ID.
+     * The host checks compatibility for logical addresses and direct end-to-end joints. */
     public void connect(Port first, Port second) {
         Link link = new Link(first, second);
         for (Port p : List.of(first, second)) {
             if (p.name().isEmpty() && !owners.containsKey(p)) throw new IllegalArgumentException("Missing end " + p);
             if (links.containsKey(p)) throw new IllegalStateException("Port in use " + p);
+        }
+        if (sockets.containsKey(first) || sockets.containsKey(second)) {
+            Port plug = first.name().isEmpty() ? first : second;
+            var end = line(owners.get(plug)).interfaces().filter(e -> e.port().equals(plug)).findFirst().orElseThrow();
+            checkSocket(end, first.name().isEmpty() ? second : first);
         }
         links.put(first, link);
         links.put(second, link);
@@ -350,6 +400,7 @@ public final class LineNetwork {
             if (additions.put(l.id(), l) != null || lines.containsKey(l.id()) && !removed.contains(l.id()))
                 throw new IllegalArgumentException("Duplicate line " + l.id());
             l.interfaces().forEach(end -> {
+                mate(end.port()).ifPresent(other -> checkSocket(end, other));
                 UUID prior = owners.get(end.port());
                 if (prior != null && !removed.contains(prior) || newOwners.put(end.port(), l.id()) != null)
                     throw new IllegalArgumentException("Duplicate line end " + end.id());
@@ -463,7 +514,7 @@ public final class LineNetwork {
     }
 
     private void publish(Change change) {
-        if (!change.before().isEmpty() || !change.after().isEmpty()) geometryVersion++;
+        geometryVersion++;
         dirty.run();
         for (var listener : List.copyOf(listeners)) listener.accept(change);
     }

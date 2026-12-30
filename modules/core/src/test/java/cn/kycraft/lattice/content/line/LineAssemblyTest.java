@@ -54,7 +54,7 @@ class LineAssemblyTest {
         assertEquals(8, net.path(cable.id()).length());
         assertEquals(at(7), net.path(cable.id()).at(3));
         var encoded = storage.save(new CompoundTag(), null);
-        assertEquals(3, encoded.getAllKeys().size());
+        assertEquals(java.util.Set.of("version", "lines", "links", "sockets"), encoded.getAllKeys());
         var copy = LineStorage.load(encoded, null).network;
         assertEquals(net.lines(), copy.lines());
         assertEquals(code, copy.line(cable.id()).label());

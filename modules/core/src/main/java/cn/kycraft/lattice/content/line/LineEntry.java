@@ -3,7 +3,6 @@ package cn.kycraft.lattice.content.line;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.BlockCapability;
 
@@ -36,11 +35,12 @@ public record LineEntry(Line.Port socket, List<Vec3> points, Optional<Lane> lane
     public static final BlockCapability<LineEntry, Request> CAPABILITY =
             BlockCapability.create(LineRouting.type("line_entry"), LineEntry.class, Request.class);
 
-    /** Cable type, approached face and local pick point. An empty socket name lets the device choose. */
-    public record Request(ResourceLocation cable, Direction face, Vec3 hit, String socket) {
+    /** Cable type, optional plug family, approached face and local pick point. An empty socket name lets the device choose. */
+    public record Request(ResourceLocation cable, Optional<ResourceLocation> fitting, Direction face, Vec3 hit, String socket) {
         /** The host interprets the requested local socket name. */
         public Request {
             Objects.requireNonNull(cable);
+            Objects.requireNonNull(fitting);
             Objects.requireNonNull(face);
             Objects.requireNonNull(hit);
             Objects.requireNonNull(socket);

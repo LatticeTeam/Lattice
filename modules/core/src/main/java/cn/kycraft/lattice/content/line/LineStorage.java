@@ -51,6 +51,12 @@ final class LineStorage extends SavedData {
             UUIDUtil.CODEC.fieldOf("owner").forGetter(Line.Port::owner),
             Codec.STRING.fieldOf("name").forGetter(Line.Port::name)
     ).apply(i, Line.Port::new));
+    private static final Codec<LineSocket> SOCKET = RecordCodecBuilder.create(i -> i.group(
+            PORT.fieldOf("port").forGetter(LineSocket::port),
+            ResourceLocation.CODEC.fieldOf("fitting").forGetter(LineSocket::fitting),
+            Vec3.CODEC.fieldOf("point").forGetter(LineSocket::point),
+            Vec3.CODEC.fieldOf("normal").forGetter(LineSocket::normal)
+    ).apply(i, LineSocket::new));
     private static final Codec<LineNetwork.Link> LINK = RecordCodecBuilder.create(i -> i.group(
             PORT.fieldOf("first").forGetter(LineNetwork.Link::first),
             PORT.fieldOf("second").forGetter(LineNetwork.Link::second)
@@ -76,9 +82,10 @@ final class LineStorage extends SavedData {
     ).apply(i, Line::new));
 
     static LineStorage load(CompoundTag tag, HolderLookup.Provider provider) {
-        if (tag.getInt("version") != 1) throw new IllegalArgumentException("Unknown line data version");
+        if (tag.getInt("version") != 2) throw new IllegalArgumentException("Unknown line data version");
         var storage = new LineStorage();
         storage.network.installAll(LINE.listOf().parse(NbtOps.INSTANCE, tag.get("lines")).getOrThrow());
+        SOCKET.listOf().parse(NbtOps.INSTANCE, tag.get("sockets")).getOrThrow().forEach(storage.network::installSocket);
         for (var link : LINK.listOf().parse(NbtOps.INSTANCE, tag.get("links")).getOrThrow())
             storage.network.connect(link.first(), link.second());
         storage.setDirty(false);
@@ -87,8 +94,9 @@ final class LineStorage extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
-        tag.putInt("version", 1);
+        tag.putInt("version", 2);
         tag.put("lines", LINE.listOf().encodeStart(NbtOps.INSTANCE, network.lines()).getOrThrow());
+        tag.put("sockets", SOCKET.listOf().encodeStart(NbtOps.INSTANCE, network.sockets()).getOrThrow());
         tag.put("links", LINK.listOf().encodeStart(NbtOps.INSTANCE, network.links()).getOrThrow());
         return tag;
     }

@@ -33,11 +33,25 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
         /** Last physical end. */
         B,
         /** Intermediate fitting or printed tag. */
-        ATTACHMENT
+        ATTACHMENT,
+        /** Fixed receptacle on a device panel. */
+        SOCKET
     }
 
-    /** Direction points inwards at an end and along the line at an intermediate fitting. */
-    public record Mark(Kind kind, Vec3 point, Vec3 direction, Label label) {}
+    /** Direction points into the line at a plug, along the path at a tap, and out of a device at a socket.
+     * The mechanical family and mating state are independent of the public label. */
+    public record Mark(Kind kind, Vec3 point, Vec3 direction, Label label,
+                       Optional<ResourceLocation> fitting, boolean connected) {
+        static Mark socket(LineNetwork net, LineSocket socket) {
+            return new Mark(Kind.SOCKET, socket.point(), socket.normal(), Label.EMPTY, Optional.of(socket.fitting()),
+                    net.mate(socket.port()).isPresent());
+        }
+    }
+
+    private static Mark plug(LineNetwork net, Kind kind, Vec3 point, Vec3 direction, Label label, Line.End end) {
+        return new Mark(kind, point, direction.normalize(), visible(label),
+                end == null ? Optional.empty() : end.fitting(), end != null && net.mate(end.port()).isPresent());
+    }
 
     private static Label visible(Label label) {
         return new Label(label.text());
@@ -67,31 +81,31 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
                 double end = Math.min(path.length(), edge.distance() + length * interval[1]);
                 if (end <= begin) continue;
                 if (begin != to) {
-                    if (to > from) parts.add(part(line, path, from, to));
+                    if (to > from) parts.add(part(net, line, path, from, to));
                     from = begin;
                 }
                 to = end;
             }
-            if (to > from) parts.add(part(line, path, from, to));
+            if (to > from) parts.add(part(net, line, path, from, to));
             if (!parts.isEmpty()) result.put(id, List.copyOf(parts));
         });
         return Map.copyOf(result);
     }
 
-    private static LineView part(Line line, LinePath path, double from, double to) {
+    private static LineView part(LineNetwork net, Line line, LinePath path, double from, double to) {
         var points = path.slice(from, to);
         var marks = new ArrayList<Mark>();
         if (from == 0)
-            marks.add(new Mark(Kind.A, points.getFirst(), points.get(1).subtract(points.getFirst()).normalize(),
-                    visible(line.a().label())));
+            marks.add(plug(net, Kind.A, points.getFirst(), points.get(1).subtract(points.getFirst()),
+                    line.a().label(), line.a()));
         if (to == path.length())
-            marks.add(new Mark(Kind.B, points.getLast(), points.get(points.size() - 2).subtract(points.getLast()).normalize(),
-                    visible(line.b().label())));
+            marks.add(plug(net, Kind.B, points.getLast(), points.get(points.size() - 2).subtract(points.getLast()),
+                    line.b().label(), line.b()));
         for (var attachment : line.attachments()) {
             double distance = attachment.distance();
             if (distance < from || distance > to) continue;
             Vec3 tangent = path.at(Math.min(distance + .001, to)).subtract(path.at(Math.max(distance - .001, from)));
-            marks.add(new Mark(Kind.ATTACHMENT, path.at(distance), tangent.normalize(), visible(attachment.label())));
+            marks.add(plug(net, Kind.ATTACHMENT, path.at(distance), tangent, attachment.label(), attachment.tap().orElse(null)));
         }
         return new LineView(line.id(), line.type(), line.radius(), visible(line.label()), points, marks);
     }

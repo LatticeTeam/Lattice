@@ -15,6 +15,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +29,7 @@ public final class LineViews {
     private LineViews() {}
 
     private static final Set<ResourceLocation> TYPES = ConcurrentHashMap.newKeySet();
+    private static final Set<ResourceLocation> FITTINGS = ConcurrentHashMap.newKeySet();
     private static final Map<ServerPlayer, Watch> WATCHES = new WeakHashMap<>();
 
     /** Opts a line type into geometry and visible text synchronization during common setup. */
@@ -35,12 +37,32 @@ public final class LineViews {
         TYPES.add(type);
     }
 
-    private record Watch(ResourceLocation dimension, SectionPos section, long version, Map<UUID, List<LineView>> parts) {}
+    /** Opts a socket family into nearby panel rendering, including unoccupied receptacles. */
+    public static void registerSockets(ResourceLocation fitting) {
+        FITTINGS.add(fitting);
+    }
+
+    private record Watch(ResourceLocation dimension, SectionPos section, long version, Map<UUID, List<LineView>> parts,
+                         Map<Long, List<LineView.Mark>> panels) {}
+
+    private static Map<Long, List<LineView.Mark>> panels(LineNetwork network, SectionPos centre) {
+        if (FITTINGS.isEmpty()) return Map.of();
+        var panels = new HashMap<Long, List<LineView.Mark>>();
+        SectionPos.cube(centre, 4).forEach(section -> {
+            long key = section.asLong();
+            var sockets = network.sockets(key);
+            if (sockets.isEmpty()) return;
+            var marks = sockets.stream().filter(s -> FITTINGS.contains(s.fitting()))
+                    .map(s -> LineView.Mark.socket(network, s)).toList();
+            if (!marks.isEmpty()) panels.put(key, marks);
+        });
+        return panels;
+    }
 
     /** Rechecks local geometry on edits and section changes, sending only changed or removed lines. */
     @SubscribeEvent
     public static void tick(PlayerTickEvent.Post event) {
-        if (TYPES.isEmpty() || !(event.getEntity() instanceof ServerPlayer player) || player.tickCount % 5 != 0) return;
+        if ((TYPES.isEmpty() && FITTINGS.isEmpty()) || !(event.getEntity() instanceof ServerPlayer player) || player.tickCount % 5 != 0) return;
         var level = player.serverLevel();
         var dimension = level.dimension().location();
         var net = LineNetwork.get(level);
@@ -69,7 +91,19 @@ public final class LineViews {
                 }
             }
         });
-        WATCHES.put(player, new Watch(dimension, section, net.geometryVersion(), views));
+        var panels = panels(net, section);
+        Map<Long, List<LineView.Mark>> prior = reset ? Map.of() : previous.panels;
+        for (var key : prior.keySet()) {
+            if (!panels.containsKey(key)) PacketDistributor.sendToPlayer(player, new Panel(dimension, key, true, List.of()));
+        }
+        panels.forEach((key, marks) -> {
+            if (marks.equals(prior.get(key))) return;
+            for (int i = 0; i < marks.size(); i += 128) {
+                PacketDistributor.sendToPlayer(player, new Panel(dimension, key, i == 0,
+                        marks.subList(i, Math.min(i + 128, marks.size()))));
+            }
+        });
+        WATCHES.put(player, new Watch(dimension, section, net.geometryVersion(), views, panels));
     }
 
     record Update(ResourceLocation dimension, UUID id, boolean first, LineView view) implements CustomPacketPayload {
@@ -96,28 +130,56 @@ public final class LineViews {
             buf.writeDouble(view.radius());
             text(buf, view.label());
             buf.writeCollection(view.points(), FriendlyByteBuf::writeVec3);
-            buf.writeCollection(view.marks(), (b, mark) -> {
-                b.writeEnum(mark.kind());
-                b.writeVec3(mark.point());
-                b.writeVec3(mark.direction());
-                text(b, mark.label());
-            });
+            buf.writeCollection(view.marks(), LineViews::writeMark);
         }, buf -> {
             var dimension = buf.readResourceLocation();
             var id = buf.readUUID();
             boolean first = buf.readBoolean();
             var view = !buf.readBoolean() ? null : new LineView(id, buf.readResourceLocation(), buf.readDouble(),
                     new Label(buf.readUtf(256)), buf.readList(FriendlyByteBuf::readVec3),
-                    buf.readList(b -> new LineView.Mark(b.readEnum(LineView.Kind.class), b.readVec3(),
-                            b.readVec3(), new Label(b.readUtf(256)))));
+                    buf.readList(LineViews::readMark));
             return new Update(dimension, id, first, view);
         });
     }
 
-    /** Registers a server-to-client payload handled on the client game thread. */
+    private static void writeMark(FriendlyByteBuf buf, LineView.Mark mark) {
+        buf.writeEnum(mark.kind());
+        buf.writeVec3(mark.point());
+        buf.writeVec3(mark.direction());
+        Update.text(buf, mark.label());
+        buf.writeOptional(mark.fitting(), FriendlyByteBuf::writeResourceLocation);
+        buf.writeBoolean(mark.connected());
+    }
+
+    private static LineView.Mark readMark(FriendlyByteBuf buf) {
+        return new LineView.Mark(buf.readEnum(LineView.Kind.class), buf.readVec3(), buf.readVec3(),
+                new Label(buf.readUtf(256)), buf.readOptional(FriendlyByteBuf::readResourceLocation), buf.readBoolean());
+    }
+
+    record Panel(ResourceLocation dimension, long section, boolean first, List<LineView.Mark> sockets)
+            implements CustomPacketPayload {
+        private static final Type<Panel> TYPE = new Type<>(LineRouting.type("visible_sockets"));
+
+        @Override
+        public Type<Panel> type() {
+            return TYPE;
+        }
+
+        static final StreamCodec<RegistryFriendlyByteBuf, Panel> CODEC = StreamCodec.of((buf, panel) -> {
+            buf.writeResourceLocation(panel.dimension);
+            buf.writeLong(panel.section);
+            buf.writeBoolean(panel.first);
+            buf.writeCollection(panel.sockets, LineViews::writeMark);
+        }, buf -> new Panel(buf.readResourceLocation(), buf.readLong(), buf.readBoolean(), buf.readList(LineViews::readMark)));
+    }
+
+    /** Registers geometry and device payloads handled on the client game thread. */
     @SubscribeEvent
     public static void payloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("1").playToClient(Update.TYPE, Update.CODEC, (packet, context) ->
-                LineRenderers.accept(packet.dimension, packet.id, packet.first, packet.view));
+        event.registrar("2")
+                .playToClient(Update.TYPE, Update.CODEC, (packet, context) ->
+                        LineRenderers.accept(packet.dimension, packet.id, packet.first, packet.view))
+                .playToClient(Panel.TYPE, Panel.CODEC, (packet, context) ->
+                        LineRenderers.sockets(packet.dimension, packet.section, packet.first, packet.sockets));
     }
 }
