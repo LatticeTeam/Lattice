@@ -1,0 +1,464 @@
+package cn.kycraft.lattice.content.line;
+
+import cn.kycraft.lattice.content.line.Line.Port;
+import cn.kycraft.lattice.content.line.Section.Pass;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/**
+ * Dimension-local installations. Use on the owning server thread. Only edits and explicit
+ * queries do work. Geometry, occupancy and terminal indices are derived from immutable records.
+ */
+public final class LineNetwork {
+    private final Map<UUID, Line> lines = new LinkedHashMap<>();
+    private final Map<UUID, LinePath> paths = new HashMap<>();
+    private final Map<UUID, Map<UUID, List<Pass>>> members = new HashMap<>();
+    private final Map<Section.Anchor, Set<UUID>> supports = new HashMap<>();
+    private final Map<Port, UUID> owners = new HashMap<>();
+    private final Map<Port, Link> links = new HashMap<>();
+    private final LineIndex index = new LineIndex();
+    private final List<Consumer<Change>> listeners = new ArrayList<>();
+    private final Runnable dirty;
+
+    /** Creates a detached network for planning or testing. */
+    public LineNetwork() {
+        this(() -> {});
+    }
+
+    LineNetwork(Runnable dirty) {
+        this.dirty = dirty;
+    }
+
+    /** Gets the server dimension's persistent network without loading endpoint chunks. */
+    public static LineNetwork get(ServerLevel level) {
+        return level.getDataStorage().computeIfAbsent(LineStorage.FACTORY, "lattice_lines").network;
+    }
+
+    /** A centreline edge with its start distance and outer radius in blocks. */
+    public record Segment(UUID id, Vec3 a, Vec3 b, double distance, double radius) {
+        /** Projects a world point onto this finite edge and returns the material distance. */
+        public double project(Vec3 point) {
+            Vec3 axis = b.subtract(a);
+            double fraction = Math.clamp(point.subtract(a).dot(axis) / axis.lengthSqr(), 0, 1);
+            return distance + fraction * axis.length();
+        }
+    }
+
+    /** A closed contact interval in normalized sweep time, from zero to one. */
+    public record Contact(UUID line, double enter, double leave) {}
+
+    /** A mechanical joint between two whole interfaces. The host determines pin use and compatibility. */
+    public record Link(Port first, Port second) {
+        /** Each joint has two distinct endpoints and at least one belongs to a line. */
+        public Link {
+            if (first.equals(second) || !first.name().isEmpty() && !second.name().isEmpty())
+                throw new IllegalArgumentException("Expected two distinct ports including a line end");
+        }
+    }
+
+    /** One atomic edit. Observers see final geometry and all resulting plug connections. */
+    public record Change(List<Line> before, List<Line> after, List<Link> connected, List<Link> disconnected) {
+        /** Retains immutable snapshots. */
+        public Change {
+            before = List.copyOf(before);
+            after = List.copyOf(after);
+            connected = List.copyOf(connected);
+            disconnected = List.copyOf(disconnected);
+        }
+    }
+
+    /** Registers a synchronous post-commit observer. Return value unsubscribes it on the same thread. */
+    public Runnable observe(Consumer<Change> listener) {
+        listeners.add(Objects.requireNonNull(listener));
+        return () -> listeners.remove(listener);
+    }
+
+    /** Resolves shared geometry without reserving capacity. */
+    public LinePath preview(List<Section> route) {
+        return resolve(route, Map.of(), Set.of());
+    }
+
+    /** Installs a new line, initially unplugged. */
+    public void install(Line line) {
+        installAll(List.of(line));
+    }
+
+    /** Validates and installs related lines together in arbitrary order. */
+    public void installAll(List<Line> additions) {
+        for (Line l : additions)
+            if (lines.containsKey(l.id())) throw new IllegalArgumentException("Duplicate line " + l.id());
+        if (!additions.isEmpty()) replace(List.of(), additions);
+    }
+
+    /** Updates one line and re-resolves affected occupants. A failed edit leaves the entire group unchanged. */
+    public void update(Line next) {
+        Line old = line(next.id());
+        if (next.revision() != Math.incrementExact(old.revision()))
+            throw new IllegalStateException("Stale line revision");
+        if (old.slots() == next.slots() && old.route().equals(next.route())) {
+            replace(List.of(old), List.of(next));
+            return;
+        }
+        List<Line> before = new ArrayList<>(List.of(old)), after = new ArrayList<>(List.of(next));
+        var seen = new HashSet<>(Set.of(old.id()));
+        for (int i = 0; i < before.size(); i++) {
+            for (UUID id : members.getOrDefault(before.get(i).id(), Map.of()).keySet()) {
+                if (!seen.add(id)) continue;
+                Line member = line(id);
+                before.add(member);
+                after.add(member.edit(member.route(), member.attachments()));
+            }
+        }
+        replace(before, after);
+    }
+
+    /** Removes the line and its joints. Occupants retain their measured paths as independent runs. */
+    public void remove(UUID id, long revision) {
+        Line old = current(id, revision);
+        var before = new ArrayList<>(List.of(old));
+        var after = new ArrayList<Line>();
+        rewriteMembers(id, before, after, (pass, route) -> route.add(new Section.Run(
+                LineRouting.type("released"), path(id).slice(pass.from(), pass.to()))));
+        replace(before, after);
+    }
+
+    /** Selects the destination of fittings exactly on the cut. */
+    public enum AtCut {
+        /** Keep on the piece containing A. */
+        A,
+        /** Keep on the piece containing B. */
+        B,
+        /** Remove this fitting and disconnect any tap. */
+        REMOVE
+    }
+
+    /**
+     * Cuts only the selected line. The first piece retains its identity. Outer ends retain
+     * their connections. Occupants crossing the cut receive two consecutive route references.
+     * Material distances are in blocks from A. The two pieces inherit labels and host data.
+     */
+    public List<Line> cut(UUID id, long revision, double distance, AtCut fittings) {
+        Objects.requireNonNull(fittings);
+        Line old = current(id, revision);
+        var path = path(id);
+        if (!(distance > 0 && distance < path.length())) throw new IllegalArgumentException("Cut outside line");
+        return split(old, distance, distance, fittings);
+    }
+
+    // A removed tray interval and a zero-width cut use the same material coordinate transform.
+    // All affected occupants and joints are published together, including for a middle block.
+    void removeSpan(Line old, double from, double to) {
+        current(old.id(), old.revision());
+        double length = path(old.id()).length();
+        if (from < 1e-8) from = 0;
+        if (to > length - 1e-8) to = length;
+        if (!(from >= 0 && from < to && to <= length)) throw new IllegalArgumentException("Invalid span");
+        if (from == 0 && to == length) remove(old.id(), old.revision());
+        else split(old, from, to, AtCut.REMOVE);
+    }
+
+    private List<Line> split(Line old, double from, double to, AtCut fittings) {
+        var path = path(old.id());
+        var a = new ArrayList<Line.Attachment>();
+        var b = new ArrayList<Line.Attachment>();
+        for (var item : old.attachments()) {
+            if (item.distance() < from || item.distance() == from && (from < to || fittings == AtCut.A)) a.add(item);
+            if (item.distance() > to || item.distance() == to && (from < to || fittings == AtCut.B))
+                b.add(new Line.Attachment(item.type(), item.distance() - to, item.label(), item.tap()));
+        }
+        var pieces = new ArrayList<Line>(2);
+        if (from > 0) pieces.add(old.edit(path.portion(old.route(), 0, from), a)
+                .withEnds(old.a(), Line.End.bare()));
+        UUID right = from == 0 ? old.id() : UUID.randomUUID();
+        if (to < path.length()) {
+            pieces.add(new Line(right, from == 0 ? Math.incrementExact(old.revision()) : 0,
+                    old.type(), old.radius(), old.slots(), path.portion(old.route(), to, path.length()),
+                    Line.End.bare(), old.b(), old.label(), b, old.data()));
+        }
+        var before = new ArrayList<>(List.of(old));
+        var after = new ArrayList<>(pieces);
+        rewriteMembers(old.id(), before, after, (pass, route) -> {
+            // Preserve direction even for a member that crosses both boundaries backwards.
+            boolean reverse = pass.from() > pass.to();
+            double lo = Math.min(pass.from(), pass.to()), hi = Math.max(pass.from(), pass.to());
+            int slot = pass.slot();
+            if (reverse && hi > to) route.add(new Pass(right, hi - to, Math.max(to, lo) - to, slot));
+            if (!reverse && lo < from) route.add(new Pass(old.id(), lo, Math.min(hi, from), slot));
+            double start = Math.max(from, lo), end = Math.min(to, hi);
+            if (start < end) route.add(new Section.Run(LineRouting.type("released"),
+                    reverse ? path.slice(end, start) : path.slice(start, end)));
+            if (reverse && lo < from) route.add(new Pass(old.id(), Math.min(hi, from), lo, slot));
+            if (!reverse && hi > to) route.add(new Pass(right, Math.max(to, lo) - to, hi - to, slot));
+        });
+        replace(before, after);
+        return List.copyOf(pieces);
+    }
+
+    private void rewriteMembers(UUID id, List<Line> before, List<Line> after,
+                                BiConsumer<Pass, List<Section>> rewrite) {
+        for (var child : members.getOrDefault(id, Map.of()).keySet()) {
+            var line = line(child);
+            var route = new ArrayList<Section>();
+            for (var section : line.route()) {
+                if (section instanceof Pass pass && pass.carrier().equals(id)) rewrite.accept(pass, route);
+                else route.add(section);
+            }
+            if (line.route().equals(route)) continue;
+            before.add(line);
+            after.add(line.edit(route, line.attachments()));
+        }
+    }
+
+    /** Current record, or NoSuchElementException for an unknown ID. */
+    public Line line(UUID id) {
+        var value = lines.get(id);
+        if (value == null) throw new NoSuchElementException("Unknown line " + id);
+        return value;
+    }
+
+    /** Current resolved path, or NoSuchElementException for an unknown ID. */
+    public LinePath path(UUID id) {
+        var value = paths.get(id);
+        if (value == null) throw new NoSuchElementException("Unknown path " + id);
+        return value;
+    }
+
+    /** Snapshot of all installations including hidden connections. */
+    public List<Line> lines() {
+        return List.copyOf(lines.values());
+    }
+
+    /** Direct occupants keyed by line ID, with all their directed intervals. */
+    public Map<UUID, List<Pass>> members(UUID carrier) {
+        return Map.copyOf(members.getOrDefault(carrier, Map.of()));
+    }
+
+    /** Lines fixed directly to this physical anchor. */
+    public Set<UUID> supportedBy(Section.Anchor anchor) {
+        return Set.copyOf(supports.getOrDefault(anchor, Set.of()));
+    }
+
+    /** Owner of an installed line end or tap. Device sockets have no line owner. */
+    public Optional<UUID> owner(Port port) {
+        return Optional.ofNullable(owners.get(port));
+    }
+
+    /** Returns only the immediate physical mate. Transmission across the line belongs to the host. */
+    public Optional<Port> mate(Port port) {
+        Link link = links.get(port);
+        if (link == null) return Optional.empty();
+        return Optional.of(port.equals(link.first()) ? link.second() : link.first());
+    }
+
+    /** Snapshot of mechanical connections. */
+    public List<Link> links() {
+        return links.values().stream().distinct().toList();
+    }
+
+    /** Joins two available interfaces after the host has checked mechanical compatibility. */
+    public void connect(Port first, Port second) {
+        Link link = new Link(first, second);
+        for (Port p : List.of(first, second)) {
+            if (p.name().isEmpty() && !owners.containsKey(p)) throw new IllegalArgumentException("Missing end " + p);
+            if (links.containsKey(p)) throw new IllegalStateException("Port in use " + p);
+        }
+        links.put(first, link);
+        links.put(second, link);
+        publish(new Change(List.of(), List.of(), List.of(link), List.of()));
+    }
+
+    /** Unplugs one interface, keeping both lines installed. Returns false for an already loose end. */
+    public boolean disconnect(Port port) {
+        Link link = unlink(port);
+        if (link == null) return false;
+        publish(new Change(List.of(), List.of(), List.of(), List.of(link)));
+        return true;
+    }
+
+    private Link unlink(Port port) {
+        Link link = links.remove(port);
+        if (link != null) {
+            links.remove(link.first());
+            links.remove(link.second());
+        }
+        return link;
+    }
+
+    /** Candidate segments around a point. The search region is an axis-aligned cube in blocks. */
+    public Set<Segment> nearby(Vec3 point, double range) {
+        checkSweep(point, point, range);
+        return Set.copyOf(index.query(point, point, range));
+    }
+
+    /** Exact contacts of a ball moving at constant velocity from start to end, ordered by first contact. */
+    public List<Contact> sweep(Vec3 start, Vec3 end, double radius) {
+        checkSweep(start, end, radius);
+        return Contacts.sweep(index.query(start, end, radius), start, end, radius);
+    }
+
+    int chunkCount() {
+        return index.size();
+    }
+
+    private static void checkSweep(Vec3 start, Vec3 end, double radius) {
+        if (!Double.isFinite(radius) || radius < 0 || !Double.isFinite(start.lengthSqr() + end.lengthSqr()))
+            throw new IllegalArgumentException("Invalid sweep");
+    }
+
+    private Line current(UUID id, long revision) {
+        Line line = line(id);
+        if (line.revision() != revision) throw new IllegalStateException("Stale line revision");
+        return line;
+    }
+
+    private LinePath resolve(List<Section> route, Map<UUID, LinePath> staged, Set<UUID> removed) {
+        return new LinePath(route, id -> {
+            if (staged.containsKey(id)) return staged.get(id);
+            if (removed.contains(id) || !lines.containsKey(id) || line(id).slots() == 0)
+                throw new IllegalArgumentException("Missing carrier " + id);
+            return path(id);
+        });
+    }
+
+    // Validate the whole affected subgraph before changing any index or exposing new records.
+    private void replace(List<Line> before, List<Line> after) {
+        Set<UUID> removed = new HashSet<>();
+        before.forEach(l -> removed.add(l.id()));
+        Map<UUID, Line> additions = new LinkedHashMap<>();
+        Map<Port, UUID> newOwners = new HashMap<>();
+        for (Line l : after) {
+            if (additions.put(l.id(), l) != null || lines.containsKey(l.id()) && !removed.contains(l.id()))
+                throw new IllegalArgumentException("Duplicate line " + l.id());
+            l.interfaces().forEach(end -> {
+                UUID prior = owners.get(end.port());
+                if (prior != null && !removed.contains(prior) || newOwners.put(end.port(), l.id()) != null)
+                    throw new IllegalArgumentException("Duplicate line end " + end.id());
+            });
+        }
+        Map<UUID, LinePath> staged = new HashMap<>();
+        Map<UUID, List<Pass>> pending = new HashMap<>();
+        for (Line l : dependencyOrder(additions)) {
+            boolean reuse = lines.containsKey(l.id()) && line(l.id()).route().equals(l.route());
+            for (Section section : l.route()) {
+                if (!(section instanceof Pass pass)) continue;
+                UUID host = pass.carrier();
+                Line source = additions.getOrDefault(host, lines.get(host));
+                if (source == null || removed.contains(host) && !additions.containsKey(host) || pass.slot() >= source.slots())
+                    throw new IllegalArgumentException("Unavailable slot on " + host);
+                if (staged.containsKey(host) && staged.get(host) != paths.get(host)) reuse = false;
+                for (var entry : members.getOrDefault(host, Map.of()).entrySet())
+                    if (!removed.contains(entry.getKey()) && entry.getValue().stream().anyMatch(pass::overlaps))
+                        throw new IllegalArgumentException("Slot occupied by " + entry.getKey());
+                var assigned = pending.computeIfAbsent(host, key -> new ArrayList<>());
+                if (assigned.stream().anyMatch(pass::overlaps)) throw new IllegalArgumentException("Overlapping slots");
+                assigned.add(pass);
+            }
+            LinePath path = reuse ? path(l.id()) : resolve(l.route(), staged, removed);
+            for (var item : l.attachments())
+                if (item.distance() > path.length() + 1e-8) throw new IllegalArgumentException("Attachment outside path");
+            staged.put(l.id(), path);
+        }
+
+        var disconnected = new ArrayList<Link>();
+        var retained = new HashSet<UUID>();
+        for (Line l : before) {
+            l.interfaces().forEach(end -> {
+                owners.remove(end.port());
+                if (!newOwners.containsKey(end.port())) {
+                    Link dropped = unlink(end.port());
+                    if (dropped != null) disconnected.add(dropped);
+                }
+            });
+            if (paths.get(l.id()) == staged.get(l.id()) && l.radius() == additions.get(l.id()).radius()) {
+                retained.add(l.id());
+            } else {
+                index.update(l.id(), paths.remove(l.id()), l.radius(), false);
+                release(l.id(), l.route());
+            }
+            lines.remove(l.id());
+        }
+        for (Line l : after) {
+            lines.put(l.id(), l);
+            if (retained.contains(l.id())) continue;
+            LinePath path = staged.get(l.id());
+            paths.put(l.id(), path);
+            reserve(l.id(), l.route());
+            index.update(l.id(), path, l.radius(), true);
+        }
+        owners.putAll(newOwners);
+        publish(new Change(before, after, List.of(), disconnected));
+    }
+
+    private static List<Line> dependencyOrder(Map<UUID, Line> additions) {
+        Map<UUID, List<UUID>> children = new HashMap<>();
+        Map<UUID, Integer> pending = new HashMap<>();
+        var ready = new ArrayDeque<Line>();
+        for (Line l : additions.values()) {
+            for (Section section : l.route()) {
+                if (!(section instanceof Pass p) || !additions.containsKey(p.carrier())) continue;
+                children.computeIfAbsent(p.carrier(), key -> new ArrayList<>()).add(l.id());
+                pending.merge(l.id(), 1, Integer::sum);
+            }
+            if (!pending.containsKey(l.id())) ready.add(l);
+        }
+        var result = new ArrayList<Line>();
+        while (!ready.isEmpty()) {
+            var next = ready.remove();
+            result.add(next);
+            for (var child : children.getOrDefault(next.id(), List.of()))
+                if (pending.merge(child, -1, Integer::sum) == 0) ready.add(additions.get(child));
+        }
+        if (result.size() != additions.size()) throw new IllegalArgumentException("Cyclic line containment");
+        return result;
+    }
+
+    private void reserve(UUID id, List<Section> route) {
+        anchors(route, anchor -> supports.computeIfAbsent(anchor, key -> new HashSet<>()).add(id));
+        Map<UUID, List<Pass>> byCarrier = new HashMap<>();
+        for (var section : route)
+            if (section instanceof Pass pass) byCarrier.computeIfAbsent(pass.carrier(), k -> new ArrayList<>()).add(pass);
+        byCarrier.forEach((carrier, passes) -> members.computeIfAbsent(carrier, k -> new HashMap<>())
+                .put(id, List.copyOf(passes)));
+    }
+
+    private static void anchors(List<Section> route, Consumer<Section.Anchor> visitor) {
+        for (var section : route) {
+            if (section instanceof Section.Run run) {
+                run.start().ifPresent(visitor);
+                run.end().ifPresent(visitor);
+            }
+        }
+    }
+
+    private void release(UUID id, List<Section> route) {
+        anchors(route, anchor -> supports.computeIfPresent(anchor, (key, ids) -> {
+            ids.remove(id);
+            return ids.isEmpty() ? null : ids;
+        }));
+        for (var section : route) {
+            if (!(section instanceof Pass pass)) continue;
+            var occupants = members.get(pass.carrier());
+            if (occupants != null && occupants.remove(id) != null && occupants.isEmpty()) members.remove(pass.carrier());
+        }
+    }
+
+    private void publish(Change change) {
+        dirty.run();
+        for (var listener : List.copyOf(listeners)) listener.accept(change);
+    }
+}

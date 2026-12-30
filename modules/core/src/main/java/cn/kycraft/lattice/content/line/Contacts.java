@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.world.phys.Vec3;
 
@@ -9,8 +9,8 @@ import java.util.Set;
 
 /** Continuous sphere against capsule. Split at the two changes in closest feature. */
 final class Contacts {
-    static List<CableNetwork.Contact> sweep(Set<CableNetwork.Segment> candidates, Vec3 start, Vec3 end, double radius) {
-        var contacts = new ArrayList<CableNetwork.Contact>();
+    static List<LineNetwork.Contact> sweep(Set<LineNetwork.Segment> candidates, Vec3 start, Vec3 end, double radius) {
+        var contacts = new ArrayList<LineNetwork.Contact>();
         Vec3 velocity = end.subtract(start);
         for (var segment : candidates) {
             Vec3 axis = segment.b().subtract(segment.a());
@@ -30,24 +30,24 @@ final class Contacts {
             }
             if (hi < 1) solve(contacts, segment, rel.subtract(du > 0 ? axis : Vec3.ZERO), velocity, r, hi, 1);
         }
-        contacts.sort(Comparator.comparing(CableNetwork.Contact::cable).thenComparingDouble(CableNetwork.Contact::enter));
-        var merged = new ArrayList<CableNetwork.Contact>();
+        contacts.sort(Comparator.comparing(LineNetwork.Contact::line).thenComparingDouble(LineNetwork.Contact::enter));
+        var merged = new ArrayList<LineNetwork.Contact>();
         for (var window : contacts) {
             if (!merged.isEmpty()) {
                 var prev = merged.getLast();
-                if (prev.cable().equals(window.cable()) && prev.leave() >= window.enter()) {
-                    merged.set(merged.size() - 1, new CableNetwork.Contact(prev.cable(), prev.enter(),
+                if (prev.line().equals(window.line()) && prev.leave() >= window.enter()) {
+                    merged.set(merged.size() - 1, new LineNetwork.Contact(prev.line(), prev.enter(),
                             Math.max(prev.leave(), window.leave())));
                     continue;
                 }
             }
             merged.add(window);
         }
-        merged.sort(Comparator.comparingDouble(CableNetwork.Contact::enter));
+        merged.sort(Comparator.comparingDouble(LineNetwork.Contact::enter));
         return List.copyOf(merged);
     }
 
-    private static void solve(List<CableNetwork.Contact> result, CableNetwork.Segment segment,
+    private static void solve(List<LineNetwork.Contact> result, LineNetwork.Segment segment,
                               Vec3 origin, Vec3 velocity, double radius, double lo, double hi) {
         double speed2 = velocity.lengthSqr();
         if (speed2 == 0) {
@@ -60,6 +60,6 @@ final class Contacts {
             lo = Math.max(lo, centre - half);
             hi = Math.min(hi, centre + half);
         }
-        if (lo <= hi) result.add(new CableNetwork.Contact(segment.id(), lo, hi));
+        if (lo <= hi) result.add(new LineNetwork.Contact(segment.id(), lo, hi));
     }
 }

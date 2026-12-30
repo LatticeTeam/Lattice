@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -11,8 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Placement helpers. All points, clearances and material distances are in world blocks. */
-public final class CableRouting {
-    private CableRouting() {}
+public final class LineRouting {
+    private LineRouting() {}
 
     /** Supplies world-space solid collision boxes for a block. Missing data must be reported to the caller. */
     @FunctionalInterface
@@ -126,7 +126,7 @@ public final class CableRouting {
     }
 
     private static void checkRadius(double radius) {
-        if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("Invalid cable radius");
+        if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("Invalid line radius");
     }
 
     static ResourceLocation type(String name) {

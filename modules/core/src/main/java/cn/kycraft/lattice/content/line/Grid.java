@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;

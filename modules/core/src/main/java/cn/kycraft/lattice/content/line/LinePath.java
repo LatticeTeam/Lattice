@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.world.phys.Vec3;
 
@@ -11,18 +11,18 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /** Immutable resolved centreline. Material distances are measured in blocks from the start. */
-public final class CablePath {
+public final class LinePath {
     private final List<Vec3> points;
     private final double[] offsets;
     private final int[] ends;
 
-    CablePath(List<Section> route, Function<UUID, CablePath> bundles) {
+    LinePath(List<Section> route, Function<UUID, LinePath> carriers) {
         var vertices = new ArrayList<Vec3>();
         ends = new int[route.size()];
         for (int i = 0; i < route.size(); i++) {
             List<Vec3> part = switch (route.get(i)) {
                 case Section.Run run -> run.points();
-                case Section.Pass pass -> bundles.apply(pass.bundle()).slice(pass.from(), pass.to());
+                case Section.Pass pass -> carriers.apply(pass.carrier()).slice(pass.from(), pass.to());
             };
             if (vertices.isEmpty()) vertices.add(part.getFirst());
             else if (vertices.getLast().distanceToSqr(part.getFirst()) > 1e-16)
@@ -90,7 +90,7 @@ public final class CablePath {
                 if (lo == start && hi == end) result.add(section);
                 else if (section instanceof Section.Pass p) {
                     double sign = Math.signum(p.to() - p.from());
-                    result.add(new Section.Pass(p.bundle(), lo == start ? p.from() : p.from() + sign * (lo - start),
+                    result.add(new Section.Pass(p.carrier(), lo == start ? p.from() : p.from() + sign * (lo - start),
                             hi == end ? p.to() : p.from() + sign * (hi - start), p.slot()));
                 } else {
                     Section.Run run = (Section.Run) section;

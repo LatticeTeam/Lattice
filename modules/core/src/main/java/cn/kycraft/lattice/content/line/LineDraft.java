@@ -1,22 +1,22 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
 /** A placement preview. Each selection owns all sections it generated, including automatic bends. */
-public final class CableDraft {
-    private final CableNetwork network;
+public final class LineDraft {
+    private final LineNetwork network;
     private final ArrayList<Section> route = new ArrayList<>();
     private final ArrayDeque<Integer> selections = new ArrayDeque<>();
 
     /** Uses the supplied network to resolve shared sections without occupying them. */
-    public CableDraft(CableNetwork network) {
+    public LineDraft(LineNetwork network) {
         this.network = network;
     }
 
     /** Appends one selection atomically. A discontinuity leaves the last valid draft intact. */
-    public CablePath append(Section first, Section... remaining) {
+    public LinePath append(Section first, Section... remaining) {
         int size = route.size();
         route.add(first);
         try {

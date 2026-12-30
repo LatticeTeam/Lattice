@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -52,15 +52,15 @@ public sealed interface Section {
 
     /**
      * Reference to a shared route, measured in blocks from its start. A decreasing
-     * interval traverses the bundle backwards. Each slot holds one cable at a time
+     * interval traverses the carrier backwards. Each slot holds one line at a time
      * over a positive length. Adjacent intervals can reuse the same slot.
      */
-    record Pass(UUID bundle, double from, double to, int slot) implements Section {
+    record Pass(UUID carrier, double from, double to, int slot) implements Section {
         /** Range and capacity are checked against the owning network. */
         public Pass {
-            Objects.requireNonNull(bundle);
+            Objects.requireNonNull(carrier);
             if (!Double.isFinite(from) || !Double.isFinite(to) || from < 0 || to < 0 || from == to || slot < 0)
-                throw new IllegalArgumentException("Invalid bundle interval");
+                throw new IllegalArgumentException("Invalid carrier interval");
         }
 
         boolean overlaps(Pass other) {

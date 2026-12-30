@@ -11,7 +11,7 @@ This directory explains algorithms, data flow, module boundaries, timing, and re
 | Initialization stages, resource cleanup, and mod lifecycle | [Lifecycle](lifecycle.md) |
 | Physical and logical sides, and client-code isolation | [Sidedness](sidedness.md) |
 | Integration boundaries for registration, data-driven content, scripting, and rendering | [Extension points](extensions.md) |
-| Ports and anchors, ground and conduit routing, shared bundles and cross-chunk queries | [Cable Connections and Routing Proposal](cable-routing.md) |
+| Ports and anchors, ground and conduit routing, shared paths and cross-chunk queries | [Cable Connections and Routing Proposal](cable-routing.md) |
 
 ## Models, Physics, Animation, and Proxy
 

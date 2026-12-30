@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
@@ -12,13 +12,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongConsumer;
 
-final class CableIndex {
-    private final Map<Long, Set<CableNetwork.Segment>> chunks = new HashMap<>();
+final class LineIndex {
+    private final Map<Long, Set<LineNetwork.Segment>> chunks = new HashMap<>();
 
-    void update(UUID id, CablePath path, double radius, boolean add) {
+    void update(UUID id, LinePath path, double radius, boolean add) {
         List<Vec3> points = path.points();
         for (int i = 1; i < points.size(); i++) {
-            var segment = new CableNetwork.Segment(id, points.get(i - 1), points.get(i), path.distanceAt(i - 1), radius);
+            var segment = new LineNetwork.Segment(id, points.get(i - 1), points.get(i), path.distanceAt(i - 1), radius);
             cover(segment.a(), segment.b(), radius, key -> {
                 if (add) chunks.computeIfAbsent(key, k -> new HashSet<>()).add(segment);
                 else {
@@ -58,8 +58,8 @@ final class CableIndex {
         });
     }
 
-    Set<CableNetwork.Segment> query(Vec3 a, Vec3 b, double radius) {
-        Set<CableNetwork.Segment> result = new HashSet<>();
+    Set<LineNetwork.Segment> query(Vec3 a, Vec3 b, double radius) {
+        Set<LineNetwork.Segment> result = new HashSet<>();
         var bounds = new AABB(a, b).inflate(radius);
         cover(a, b, radius, key -> {
             var bucket = chunks.get(key);

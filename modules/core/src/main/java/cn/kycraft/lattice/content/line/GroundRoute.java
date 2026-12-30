@@ -1,4 +1,4 @@
-package cn.kycraft.lattice.content.cable;
+package cn.kycraft.lattice.content.line;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -11,7 +11,7 @@ import java.util.TreeMap;
 
 /** Follows one selected level through a stack of possible supports. */
 final class GroundRoute {
-    private final CableRouting.Collision terrain;
+    private final LineRouting.Collision terrain;
     private final Vec3 start;
     private final Vec3 end;
     private final double step;
@@ -20,7 +20,7 @@ final class GroundRoute {
     private double height;
     private double lastTurn;
 
-    GroundRoute(CableRouting.Collision terrain, Vec3 start, Vec3 end, double step, double radius) {
+    GroundRoute(LineRouting.Collision terrain, Vec3 start, Vec3 end, double step, double radius) {
         this.terrain = terrain;
         this.start = start;
         this.end = end;
@@ -34,7 +34,7 @@ final class GroundRoute {
         points.add(start.add(0, radius, 0));
         Grid.walk(start, end, 1, this::column);
         points.add(new Vec3(end.x, height + radius, end.z));
-        return CableRouting.exposed(terrain, CableRouting.type("ground"), points, radius);
+        return LineRouting.exposed(terrain, LineRouting.type("ground"), points, radius);
     }
 
     private void column(double from, double to) {
