@@ -16,7 +16,23 @@ import java.util.stream.Stream;
  * namespaced data. The two ends and optional taps expose whole mating interfaces.
  */
 public record Line(UUID id, long revision, ResourceLocation type, double radius, int slots, List<Section> route,
-                   End a, End b, Label label, List<Attachment> attachments, Map<ResourceLocation, String> data) {
+                   End a, End b, Label label, List<Attachment> attachments, Map<ResourceLocation, String> data,
+                   boolean fixed, boolean hideContents) {
+    /** Creates an independently removable line with visible occupants. */
+    public Line(UUID id, long revision, ResourceLocation type, double radius, int slots, List<Section> route,
+                End a, End b, Label label, List<Attachment> attachments, Map<ResourceLocation, String> data) {
+        this(id, revision, type, radius, slots, route, a, b, label, attachments, data, false, false);
+    }
+
+    /** Delegates the appearance of all occupied intervals to the carrier's own renderer. */
+    public Line enclosed() {
+        return new Line(id, revision, type, radius, slots, route, a, b, label, attachments, data, fixed, true);
+    }
+
+    Line fastened() {
+        return new Line(id, revision, type, radius, slots, route, a, b, label, attachments, data, true, hideContents);
+    }
+
     /** Snapshots the route, markings and extension data. Hidden connections have no physical intervals. */
     public Line {
         Objects.requireNonNull(id);
@@ -29,6 +45,8 @@ public record Line(UUID id, long revision, ResourceLocation type, double radius,
         route = List.copyOf(route);
         attachments = List.copyOf(attachments);
         data = Map.copyOf(data);
+        if (fixed && (slots != 0 || route.size() != 1 || !(route.getFirst() instanceof Section.Pass)))
+            throw new IllegalArgumentException("A fixed insert belongs to one carrier slot");
         if (route.isEmpty() && (slots > 0 || !attachments.isEmpty()))
             throw new IllegalArgumentException("A hidden connection has no physical path");
     }
@@ -96,26 +114,26 @@ public record Line(UUID id, long revision, ResourceLocation type, double radius,
 
     /** Adds shared route capacity to a new line or a prepared revision. Slots are zero-based. */
     public Line withSlots(int count) {
-        return new Line(id, revision, type, radius, count, route, a, b, label, attachments, data);
+        return new Line(id, revision, type, radius, count, route, a, b, label, attachments, data, fixed, hideContents);
     }
 
     /** Returns a labelled copy of the same revision. */
     public Line labelled(Label text) {
-        return new Line(id, revision, type, radius, slots, route, a, b, text, attachments, data);
+        return new Line(id, revision, type, radius, slots, route, a, b, text, attachments, data, fixed, hideContents);
     }
 
     /** Returns a copy with the selected end treatments, keeping the same revision. */
     public Line withEnds(End first, End last) {
-        return new Line(id, revision, type, radius, slots, route, first, last, label, attachments, data);
+        return new Line(id, revision, type, radius, slots, route, first, last, label, attachments, data, fixed, hideContents);
     }
 
     /** Returns a copy with host-owned namespaced extension payloads. */
     public Line withData(Map<ResourceLocation, String> fields) {
-        return new Line(id, revision, type, radius, slots, route, a, b, label, attachments, fields);
+        return new Line(id, revision, type, radius, slots, route, a, b, label, attachments, fields, fixed, hideContents);
     }
 
     /** Starts the next revision while retaining identity, material, extensions and ends. */
     public Line edit(List<Section> sections, List<Attachment> fittings) {
-        return new Line(id, Math.incrementExact(revision), type, radius, slots, sections, a, b, label, fittings, data);
+        return new Line(id, Math.incrementExact(revision), type, radius, slots, sections, a, b, label, fittings, data, fixed, hideContents);
     }
 }

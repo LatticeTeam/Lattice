@@ -62,7 +62,10 @@ public record LineView(UUID id, ResourceLocation type, double radius, Label labe
                                                      Predicate<ResourceLocation> include) {
         var edges = new HashMap<UUID, List<LineNetwork.Segment>>();
         for (var edge : net.nearby(centre, range)) {
-            if (include.test(net.line(edge.id()).type()))
+            var line = net.line(edge.id());
+            if (line.route().get(net.path(edge.id()).sectionAt(edge.distance())) instanceof Section.Pass pass
+                    && net.line(pass.carrier()).hideContents()) continue;
+            if (include.test(line.type()))
                 edges.computeIfAbsent(edge.id(), key -> new ArrayList<>()).add(edge);
         }
         var result = new HashMap<UUID, List<LineView>>();

@@ -24,6 +24,17 @@ A `Section.Run` records world-space geometry and optional support anchors. A `Se
 
 From A, a cable follows the ground for 6 m, crosses a wall for 4 m, enters a duct at its 32 m mark and leaves at 8 m. A suspended section adds another 8 m, making 42 m in total. A cut at 18 m along the cable falls at 32 − (18 − 10) = 24 m along the duct. The pieces retain 18 m and 24 m of material. Other lines in the duct stay in place.
 
+## Fixed inserts
+
+```java
+var span = Line.create(carrierType, radius, route).withSlots(1).enclosed();
+var insert = new LinePreset(0, LinePreset.Mode.FIXED,
+        sections -> Line.create(conductorType, 0, sections));
+network.install(span, List.of(insert));
+```
+
+Install the carrier and its fixed insert in one edit. A single slot has index 0. The carrier renders the enclosed interval when you call `enclosed()`. On the server, use `fixedInsert(span.id(), 0)` to read the conductor and `reshape` to update several spans and their inserts together. Remove the whole carrier to release the fixed insert and its joints.
+
 ## Block trays and automatic pulling
 
 Blocks provide a line template per compartment using the NeoForge capability in `LineBlocks`. The host requests installation on placement or first use. Loaded sections with matching specifications and aligned openings form one line. A straight run needs only the two endpoint samples. Simple trays can supply templates from block state.

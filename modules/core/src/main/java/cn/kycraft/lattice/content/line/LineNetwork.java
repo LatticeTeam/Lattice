@@ -105,6 +105,25 @@ public final class LineNetwork {
         installAll(List.of(line));
     }
 
+    /**
+     * Installs a new carrier with its chosen slot presets in one change. Returns its inserts in
+     * preset order, omitting empty slots. Loading or editing an existing carrier never applies presets.
+     */
+    public List<Line> install(Line carrier, List<LinePreset> presets) {
+        double length = preview(carrier.route()).length();
+        var used = new HashSet<Integer>();
+        var inserts = new ArrayList<Line>();
+        for (var preset : presets) {
+            if (preset.slot() >= carrier.slots() || !used.add(preset.slot()))
+                throw new IllegalArgumentException("Invalid or repeated preset slot");
+            if (preset.mode() != LinePreset.Mode.EMPTY) inserts.add(preset.create(carrier, length));
+        }
+        var all = new ArrayList<>(inserts);
+        all.add(carrier);
+        installAll(all);
+        return List.copyOf(inserts);
+    }
+
     /** Validates and installs related lines together in arbitrary order. */
     public void installAll(List<Line> additions) {
         for (Line l : additions)
@@ -115,6 +134,9 @@ public final class LineNetwork {
     /** Updates one line and re-resolves affected occupants. A failed edit leaves the entire group unchanged. */
     public void update(Line next) {
         Line old = line(next.id());
+        if (old.fixed() != next.fixed() || old.fixed() && (!old.route().equals(next.route())
+                || !old.type().equals(next.type()) || !old.a().id().equals(next.a().id()) || !old.b().id().equals(next.b().id())))
+            throw new IllegalStateException("Fixed insert must stay with its carrier");
         if (next.revision() != Math.incrementExact(old.revision()))
             throw new IllegalStateException("Stale line revision");
         if (old.slots() == next.slots() && old.route().equals(next.route())) {
@@ -134,9 +156,44 @@ public final class LineNetwork {
         replace(before, after);
     }
 
-    /** Removes the line and its joints. Occupants retain their measured paths as independent runs. */
+    /**
+     * Moves a batch of top-level carriers and their fastened inserts together. Each map key is the
+     * original snapshot, each value the new route in world coordinates. Attachment stations scale
+     * with the span. Stale snapshots and independently routed occupants abort the entire edit.
+     */
+    public void reshape(Map<Line, List<Section>> curves) {
+        if (curves.isEmpty()) return;
+        var before = new ArrayList<Line>();
+        var after = new ArrayList<Line>();
+        curves.forEach((carrier, route) -> {
+            if (carrier.slots() == 0 || route.stream().anyMatch(Pass.class::isInstance)
+                    || carrier.route().stream().anyMatch(Pass.class::isInstance))
+                throw new IllegalArgumentException("Expected top-level carrier");
+            double length = preview(route).length();
+            before.add(carrier);
+            after.add(reposition(carrier, route, length));
+            members(carrier.id()).forEach((id, passes) -> {
+                Line insert = line(id);
+                if (!insert.fixed()) throw new IllegalStateException("Independently routed occupant");
+                var pass = new Pass(carrier.id(), 0, length, passes.getFirst().slot());
+                before.add(insert);
+                after.add(reposition(insert, List.of(pass), length));
+            });
+        });
+        replace(before, after);
+    }
+
+    private Line reposition(Line line, List<Section> route, double length) {
+        double old = path(line.id()).length();
+        var attachments = line.attachments().stream().map(item -> new Line.Attachment(item.type(),
+                item.distance() / old * length, item.label(), item.tap())).toList();
+        return line.edit(route, attachments);
+    }
+
+    /** Removes the line, its fixed inserts and their joints. Removable occupants retain their measured paths. */
     public void remove(UUID id, long revision) {
         Line old = current(id, revision);
+        if (old.fixed()) throw new IllegalStateException("Fixed insert belongs to its carrier");
         var before = new ArrayList<>(List.of(old));
         var after = new ArrayList<Line>();
         rewriteMembers(id, before, after, (pass, route) -> route.add(new Section.Run(
@@ -180,6 +237,8 @@ public final class LineNetwork {
     }
 
     private List<Line> split(Line old, double from, double to, AtCut fittings) {
+        if (old.fixed() || members.getOrDefault(old.id(), Map.of()).keySet().stream().anyMatch(key -> line(key).fixed()))
+            throw new IllegalStateException("Remove the complete fixed assembly");
         var path = path(old.id());
         var a = new ArrayList<Line.Attachment>();
         var b = new ArrayList<Line.Attachment>();
@@ -195,7 +254,7 @@ public final class LineNetwork {
         if (to < path.length()) {
             pieces.add(new Line(right, from == 0 ? Math.incrementExact(old.revision()) : 0,
                     old.type(), old.radius(), old.slots(), path.portion(old.route(), to, path.length()),
-                    Line.End.bare(), old.b(), old.label(), b, old.data()));
+                    Line.End.bare(), old.b(), old.label(), b, old.data(), false, old.hideContents()));
         }
         var before = new ArrayList<>(List.of(old));
         var after = new ArrayList<>(pieces);
@@ -220,6 +279,10 @@ public final class LineNetwork {
                                 BiConsumer<Pass, List<Section>> rewrite) {
         for (var child : members.getOrDefault(id, Map.of()).keySet()) {
             var line = line(child);
+            if (line.fixed()) {
+                before.add(line);
+                continue;
+            }
             var route = new ArrayList<Section>();
             for (var section : line.route()) {
                 if (section instanceof Pass pass && pass.carrier().equals(id)) rewrite.accept(pass, route);
@@ -229,6 +292,18 @@ public final class LineNetwork {
             before.add(line);
             after.add(line.edit(route, line.attachments()));
         }
+    }
+
+    /** Looks up an optional installation by stable identity, including in unloaded chunks. */
+    public Optional<Line> find(UUID id) {
+        return Optional.ofNullable(lines.get(id));
+    }
+
+    /** Gets the insert fastened to a whole slot. Material distances match its carrier from A to B. */
+    public Optional<Line> fixedInsert(UUID carrier, int slot) {
+        return members.getOrDefault(carrier, Map.of()).entrySet().stream()
+                .filter(entry -> entry.getValue().getFirst().slot() == slot)
+                .map(entry -> line(entry.getKey())).filter(Line::fixed).findFirst();
     }
 
     /** Current record, or NoSuchElementException for an unknown ID. */
@@ -337,8 +412,11 @@ public final class LineNetwork {
         publish(new Change(List.of(), List.of(), List.of(link), List.of()));
     }
 
-    /** Unplugs one interface, keeping both lines installed. Returns false for an already loose end. */
+    /** Unplugs an interface. A permanent splice between fixed inserts comes off with its carrier. */
     public boolean disconnect(Port port) {
+        if (owner(port).map(this::line).filter(Line::fixed).isPresent()
+                && mate(port).flatMap(this::owner).map(this::line).filter(Line::fixed).isPresent())
+            throw new IllegalStateException("Fixed splice belongs to its carriers");
         Link link = unlink(port);
         if (link == null) return false;
         publish(new Change(List.of(), List.of(), List.of(), List.of(link)));
@@ -392,6 +470,8 @@ public final class LineNetwork {
 
     // Validate the whole affected subgraph before changing any index or exposing new records.
     private void replace(List<Line> before, List<Line> after) {
+        for (Line old : before)
+            if (!old.equals(lines.get(old.id()))) throw new IllegalStateException("Stale installation");
         Set<UUID> removed = new HashSet<>();
         before.forEach(l -> removed.add(l.id()));
         Map<UUID, Line> additions = new LinkedHashMap<>();
@@ -425,6 +505,12 @@ public final class LineNetwork {
                 assigned.add(pass);
             }
             LinePath path = reuse ? path(l.id()) : resolve(l.route(), staged, removed);
+            if (l.fixed()) {
+                Pass pass = (Pass) l.route().getFirst();
+                LinePath carrier = staged.getOrDefault(pass.carrier(), paths.get(pass.carrier()));
+                if (pass.from() != 0 || pass.to() != carrier.length() || !pass.offset().equals(Vec3.ZERO))
+                    throw new IllegalArgumentException("Fixed insert must span its carrier");
+            }
             for (var item : l.attachments())
                 if (item.distance() > path.length() + 1e-8) throw new IllegalArgumentException("Attachment outside path");
             staged.put(l.id(), path);

@@ -78,7 +78,9 @@ final class LineStorage extends SavedData {
             END.fieldOf("b").forGetter(Line::b),
             LABEL.optionalFieldOf("label", Label.EMPTY).forGetter(Line::label),
             FITTING.listOf().fieldOf("attachments").forGetter(Line::attachments),
-            Codec.unboundedMap(ResourceLocation.CODEC, Codec.STRING).fieldOf("data").forGetter(Line::data)
+            Codec.unboundedMap(ResourceLocation.CODEC, Codec.STRING).fieldOf("data").forGetter(Line::data),
+            Codec.BOOL.optionalFieldOf("fixed", false).forGetter(Line::fixed),
+            Codec.BOOL.optionalFieldOf("hide_contents", false).forGetter(Line::hideContents)
     ).apply(i, Line::new));
 
     static LineStorage load(CompoundTag tag, HolderLookup.Provider provider) {

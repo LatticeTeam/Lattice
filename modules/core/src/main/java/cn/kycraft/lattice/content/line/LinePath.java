@@ -79,6 +79,16 @@ public final class LinePath {
         return List.copyOf(result);
     }
 
+    int sectionAt(double distance) {
+        int lo = 0, hi = ends.length - 1;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (offsets[ends[mid]] > distance) hi = mid;
+            else lo = mid + 1;
+        }
+        return lo;
+    }
+
     List<Section> portion(List<Section> route, double from, double to) {
         var result = new ArrayList<Section>();
         double start = 0;

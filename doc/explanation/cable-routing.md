@@ -24,6 +24,17 @@
 
 一根电缆从 A 端量起，贴地 6 m、穿墙 4 m，在管道的 32 m 处进入、8 m 处离开，最后悬垂 8 m。安装长度合计 42 m。在电缆第 18 m 处剪断时，切口在管道的 32 − (18 − 10) = 24 m 处。电缆的两段分别保留 18 m 与 24 m。管内其他线路保持原位。
 
+## 固定预装
+
+```java
+var span = Line.create(carrierType, radius, route).withSlots(1).enclosed();
+var insert = new LinePreset(0, LinePreset.Mode.FIXED,
+        sections -> Line.create(conductorType, 0, sections));
+network.install(span, List.of(insert));
+```
+
+载体和固定线在同一次提交中安装。单槽载体的唯一槽位编号为 0。`enclosed()` 让载体负责槽内部分的外观。服务端用 `fixedInsert(span.id(), 0)` 查询导线，用 `reshape` 一次更新多跨曲线和导线。要拆除固定线，请拆除整跨载体，相关接头随之释放。
+
 ## 方块线槽和自动穿线
 
 方块通过 `LineBlocks` 的 NeoForge 能力按隔间提供线路模板。宿主在放置或首次使用时请求安装。连续、开口对齐且规格相同的已加载区段合并为一条线路。直线部分共用首尾两个采样点，普通线槽可以使用方块状态提供模板。
